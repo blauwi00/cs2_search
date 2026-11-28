@@ -75,7 +75,18 @@
 
     // Мини-баннер: [с, 'l'|'r'|'c'|x, y, угол, масштаб] или [с, 'off'].
     var MB = cfg.mb || [];
+    // Водяной знак (cfg.wm): баннер полупрозрачный, каждые every с исчезает и появляется в другом углу/краю — как знак TikTok.
+    var WM = cfg.wm ? { every: cfg.wm.every || 2.6, op: cfg.wm.op || 0.72, s: cfg.wm.s || 0.85,
+      pos: cfg.wm.pos || [[70, 446], [620, 1000], [70, 1350], [620, 446], [70, 1000], [620, 1350]] } : null;
+    function drawWm(tr) {
+      var el = $('mb'), i = Math.floor(tr / WM.every), ph = tr - i * WM.every, p = WM.pos[i % WM.pos.length];
+      var a = Math.min(1, ph / 0.3, (WM.every - ph) / 0.3);
+      el.style.opacity = (WM.op * Math.max(0, a)).toFixed(3); el.style.transformOrigin = '0 0';
+      el.style.transform = 'translate(' + p[0] + 'px,' + p[1] + 'px) scale(' + WM.s + ')';
+      $('mbsh').style.left = (-200 + (ph % 1.6) / 0.6 * 600) + 'px';
+    }
     function drawMb(t) {
+      if (WM) return drawWm(K.tr);
       var el = $('mb'), cur = -1;
       for (var i = 0; i < MB.length; i++) if (t >= MB[i][0]) cur = i;
       if (cur < 0 || MB[cur][1] === 'off') {

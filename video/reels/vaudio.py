@@ -31,12 +31,13 @@ def riser(d):
 def ding(f=1318.5): d = 1.2; x = np.arange(int(SR * d)) / SR; return (np.sin(2 * np.pi * f * x) + 0.4 * np.sin(2 * np.pi * f * 2.01 * x)) * np.exp(-x * 3.5) * 0.5
 def drop(): d = 0.5; x = np.arange(int(SR * d)) / SR; f = 520 * np.exp(-x * 4); return np.sin(2 * np.pi * np.cumsum(f) / SR) * np.exp(-x * 5) * 0.5
 # бит: бочка на долю, хэт на слабую долю, саб под бочкой; в финале затихает
+MUSIC = C.get('music', True)   # False — без бита и баса: музыку владелец ставит сам из трендов TikTok
 b = 0.0
-while b < DUR - 0.3:
+while MUSIC and b < DUR - 0.3:
     g = 1.0 if b < DUR - 1.0 else 0.4
     add(b, kick(), C.get('kick', 0.9) * g); add(b + BEAT / 2, hat(), 0.25 * g); b += BEAT
 bass_notes = [55, 55, 65.4, 49]  # A1 A1 C2 G1 — по такту
-for i, b in enumerate(np.arange(0, DUR - 0.8, BEAT * 4)):
+for i, b in enumerate(np.arange(0, DUR - 0.8, BEAT * 4) if MUSIC else []):
     f = bass_notes[i % 4]; d = BEAT * 4; x = np.arange(int(SR * d)) / SR
     add(b, np.sin(2 * np.pi * f * x) * np.minimum(1, x / 0.02) * np.exp(-x * 0.6) * 0.28)
 def pop(): d = 0.2; x = np.arange(int(SR * d)) / SR; w = rng.standard_normal(len(x)); return w * (x / d) ** 2 * 0.5
@@ -45,8 +46,21 @@ def chime():
     for i, f in enumerate([1318.5, 1568.0, 2093.0]):
         d = ding(f); j = int(SR * 0.09 * i); o[j:j + len(d)] += d[: len(o) - j] * 0.8
     return o
+# Склейки: у каждого перехода свой звук (cuts — [время] или [[время, переход]]).
+def boom(): d = 0.5; x = np.arange(int(SR * d)) / SR; return np.sin(2 * np.pi * (38 + 40 * np.exp(-x * 20)) * x) * np.exp(-x * 6)
+def noise(d, k=30): return rng.standard_normal(int(SR * d)) * np.exp(-np.arange(int(SR * d)) / SR * k)
 for c in C['cuts']:
-    add(c - 0.3, whoosh(), 0.55); add(c, impact(), 0.5)
+    c, ty = (c, C.get('trans', 'whip')) if not isinstance(c, list) else c
+    if ty == 'whip': add(c - 0.3, whoosh(), 0.55); add(c, impact(), 0.5)
+    elif ty == 'glitch':
+        for k in range(8): add(c - 0.12 + k * 0.03, click(900 + (k % 3) * 700), 0.4)
+        add(c, noise(0.12, 20), 0.15)
+    elif ty == 'zoom': add(c - 0.45, whoosh(0.5), 0.6); add(c, boom(), 0.6)
+    elif ty == 'burn': add(c - 0.05, click(1500), 0.5); add(c, noise(0.35, 8), 0.12)
+    elif ty == 'iris': add(c - 0.25, click(2400), 0.4); add(c, boom(), 0.45)
+    elif ty == 'shutter':
+        for k in range(6): add(c - 0.3 + k * 0.03, click(3000 - k * 200), 0.35)
+    elif ty == 'jump': add(c, boom(), 0.75)
 for w in C['wordClicks']: add(w, click(1800), 0.35)          # смена слова без склейки
 for k, c in enumerate(C['cardClicks']): add(c, click(2600 + k * 120), 0.5)   # карточки
 for c in C['taps']: add(c, click(3200), 0.45)                # касания в приложении

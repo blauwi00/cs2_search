@@ -5,7 +5,16 @@
 // cfg: base, dur, beat, pulse, whip{dist,blur,flash}, cuts[], punches[[t,сила]], mb[], stars{t0}, segs[], pops[], init(K), scene(t,K)
 (function () {
   var $ = function (id) { return document.getElementById(id); };
-  var T = { bg: '#0A0A0C', hi: '255,170,90', mid: '60,45,35', deep: '18,16,16', edge: '255,200,150', glow: '200,90,20', glow2: '50,28,12', topo: '160,120,90', def: [255, 140, 40] };
+  // Темы (cfg.look.theme). ember — исходная, один в один; acc — акцент (рамки, знак, выделение).
+  var THEMES = {
+    ember: { bg: '#0A0A0C', hi: '255,170,90', mid: '60,45,35', deep: '18,16,16', edge: '255,200,150', glow: '200,90,20', glow2: '50,28,12', topo: '160,120,90', def: [255, 140, 40], acc: '#FFD23F' },
+    ice: { bg: '#06101A', hi: '110,190,255', mid: '24,48,72', deep: '8,16,26', edge: '160,220,255', glow: '0,150,255', glow2: '6,30,60', topo: '80,140,200', def: [63, 208, 255], acc: '#3FD0FF' },
+    neon: { bg: '#0D0716', hi: '200,110,255', mid: '52,26,72', deep: '18,8,28', edge: '240,170,255', glow: '170,50,255', glow2: '44,12,70', topo: '150,90,210', def: [255, 79, 216], acc: '#FF4FD8' },
+    crimson: { bg: '#120607', hi: '255,110,100', mid: '70,24,24', deep: '24,8,8', edge: '255,170,160', glow: '220,40,40', glow2: '60,10,10', topo: '190,80,80', def: [255, 90, 79], acc: '#FF5A4F' },
+    night: { bg: '#070A1C', hi: '140,140,255', mid: '34,34,80', deep: '10,10,28', edge: '190,190,255', glow: '70,60,220', glow2: '16,16,60', topo: '110,110,210', def: [255, 176, 32], acc: '#FFB020' },
+    sunset: { bg: '#120814', hi: '255,140,150', mid: '70,30,50', deep: '24,10,18', edge: '255,190,190', glow: '255,80,120', glow2: '60,16,36', topo: '200,100,130', def: [255, 138, 61], acc: '#FF8A3D' }
+  };
+  var T = THEMES.ember;
   var clamp = function (x, a, b) { return Math.max(a, Math.min(b, x)); };
   var ease = function (x) { x = clamp(x, 0, 1); return 1 - Math.pow(1 - x, 3); };
   var inout = function (x) { x = clamp(x, 0, 1); return x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2; };
@@ -20,11 +29,13 @@
   }
 
   function run(cfg) {
+    var LOOK = cfg.look || {}; T = THEMES[LOOK.theme || 'ember'] || THEMES.ember;
     document.body.innerHTML = '<canvas id="bg" width="1080" height="1920"></canvas><div id="fx"><div id="fxi"><div id="sc"></div>' +
       '<div id="slabw"><div id="slab"><img id="slabimg"></div></div><canvas id="pc" width="1080" height="1920"></canvas><div id="pops"></div></div></div>' +
-      '<div id="flash"></div><div class="mb" id="mb"><img src="assets/avatar.png"><div><div class="t">Ценолов</div><div class="u">@cenolow_bot</div></div><div class="sh" id="mbsh"></div></div>' +
+      '<div id="tr"></div><div id="flash"></div><div class="mb" id="mb"><img src="assets/avatar.png"><div><div class="t">Ценолов</div><div class="u">@cenolow_bot</div></div><div class="sh" id="mbsh"></div></div>' +
       '<canvas id="grain" width="540" height="960" style="width:1080px;height:1920px"></canvas>';
-    ['bg', 'hi', 'mid', 'deep', 'edge', 'glow'].forEach(function (k) { document.documentElement.style.setProperty('--' + k, T[k]); });
+    ['bg', 'hi', 'mid', 'deep', 'edge', 'glow', 'acc'].forEach(function (k) { document.documentElement.style.setProperty('--' + k, T[k]); });
+    document.body.className = 'pl-' + (LOOK.plate || 'glass') + ' ft-' + (LOOK.font || 'display');
     var B = cfg.base || 'work/', BEAT = cfg.beat || 0.48, PULSE = cfg.pulse == null ? 0.018 : cfg.pulse;
     var WH = 0.16, WD = (cfg.whip && cfg.whip.dist) || 620, WB = (cfg.whip && cfg.whip.blur) || 26, WF = (cfg.whip && cfg.whip.flash) || 0.45;
 
@@ -76,10 +87,10 @@
     // Мини-баннер: [с, 'l'|'r'|'c'|x, y, угол, масштаб] или [с, 'off'].
     var MB = cfg.mb || [];
     // Водяной знак (cfg.wm): баннер полупрозрачный, каждые every с исчезает и появляется в другом углу/краю — как знак TikTok.
-    var WM = cfg.wm ? { every: cfg.wm.every || 2.6, op: cfg.wm.op || 0.72, s: cfg.wm.s || 0.85,
-      pos: cfg.wm.pos || [[70, 446], [620, 1000], [70, 1350], [620, 446], [70, 1000], [620, 1350]] } : null;
+    var WM = cfg.wm ? { every: cfg.wm.every || 2.6, op: cfg.wm.op || 0.5, s: cfg.wm.s || 0.85, start: cfg.wm.start || 0,
+      pos: cfg.wm.pos || [[70, 446], [620, 446]] } : null;
     function drawWm(tr) {
-      var el = $('mb'), i = Math.floor(tr / WM.every), ph = tr - i * WM.every, p = WM.pos[i % WM.pos.length];
+      var el = $('mb'), i = Math.floor(tr / WM.every), ph = tr - i * WM.every, p = WM.pos[(i + WM.start) % WM.pos.length];
       var a = Math.min(1, ph / 0.3, (WM.every - ph) / 0.3);
       el.style.opacity = (WM.op * Math.max(0, a)).toFixed(3); el.style.transformOrigin = '0 0';
       el.style.transform = 'translate(' + p[0] + 'px,' + p[1] + 'px) scale(' + WM.s + ')';
@@ -151,19 +162,59 @@
     }
 
     // Камера: хлыст на склейках, удар на долю, удары-«акценты» (punches), лёгкое плавание.
-    var CUTS = cfg.cuts || [], PUN = cfg.punches || [];
+    // Склейки: число (переход cfg.trans || 'whip') или [время, переход]. Переходы: whip (рывок+размытие+вспышка), glitch (скачки,
+    // цветное расслоение, полосы), zoom (пролёт сквозь), burn (засвет плёнки), iris (диафрагма), shutter (шторки), jump (жёсткая склейка с наездом).
+    // Всё зависит только от времени — кадры повторяемы.
+    var CUTS = (cfg.cuts || []).map(function (c) { return typeof c === 'number' ? [c, cfg.trans || 'whip'] : c; }), PUN = cfg.punches || [];
+    var trEl = $('tr'), IRIS = cfg.irisAt || [540, 960];
+    function hash(n) { return ((n * 2654435761) >>> 0) / 4294967296; }
     function drawCam(t, tr) {
-      var x = 0, bl = 0, fl = 0, kick = 0;
+      var x = 0, y = 0, sc = 1, bl = 0, fl = 0, kick = 0, extra = '', clip = 'none', trHTML = '', trOp = 0, br = 1;
       for (var i = 0; i < CUTS.length; i++) {
-        var dt = t - CUTS[i];
-        if (dt > -WH && dt < 0) { var a = ease((dt + WH) / WH); x = -a * WD; bl = a * WB; }
-        if (dt >= 0 && dt < WH) { var b = 1 - ease(dt / WH); x = b * WD; bl = b * WB; fl = Math.max(fl, b); }
+        var dt = t - CUTS[i][0], ty = CUTS[i][1], fr = Math.floor(tr * 30);
+        if (ty === 'whip') {
+          if (dt > -WH && dt < 0) { var a = ease((dt + WH) / WH); x = -a * WD; bl = a * WB; }
+          if (dt >= 0 && dt < WH) { var b = 1 - ease(dt / WH); x = b * WD; bl = b * WB; fl = Math.max(fl, b); }
+        } else if (ty === 'glitch' && Math.abs(dt) < 0.14) {
+          var k2 = 1 - Math.abs(dt) / 0.14;
+          x = (hash(fr + i * 7) - 0.5) * 120 * k2; y = (hash(fr + 3) - 0.5) * 30 * k2;
+          extra = ' drop-shadow(' + (8 * k2).toFixed(1) + 'px 0 0 rgba(255,0,80,.8)) drop-shadow(' + (-8 * k2).toFixed(1) + 'px 0 0 rgba(0,220,255,.8))';
+          for (var q = 0; q < 8; q++) { var hy = hash(fr * 13 + q), hh = 10 + hash(fr * 7 + q) * 70; trHTML += '<div style="position:absolute;left:0;right:0;top:' + (hy * 1920).toFixed(0) + 'px;height:' + hh.toFixed(0) + 'px;background:' + T.acc + ';mix-blend-mode:difference;opacity:' + (0.5 + 0.5 * hash(fr + q * 5)).toFixed(2) + '"></div>'; }
+          trOp = 1;
+        } else if (ty === 'zoom' && Math.abs(dt) < 0.22) {
+          if (dt < 0) { var u = ease((dt + 0.22) / 0.22); sc = 1 + 1.6 * u; bl = 18 * u; } else { var v = 1 - ease(dt / 0.22); sc = 1 - 0.45 * v; bl = 18 * v; }
+          fl = Math.max(fl, (1 - Math.abs(dt) / 0.22) * 0.6);
+        } else if (ty === 'burn' && dt > -0.15 && dt < 0.3) {
+          var k3 = dt < 0 ? (dt + 0.15) / 0.15 : 1 - dt / 0.3, side = i % 2 ? 'left' : 'right';
+          br = 1 + 0.8 * k3; y = (fr % 2 ? 8 : 0) * k3;
+          trHTML = '<div style="position:absolute;inset:0;background:radial-gradient(ellipse at ' + side + ' 40%,rgba(255,200,120,' + (0.95 * k3).toFixed(2) + '),rgba(255,80,20,' + (0.7 * k3).toFixed(2) + ') 35%,rgba(120,10,0,' + (0.4 * k3).toFixed(2) + ') 60%,transparent 80%);mix-blend-mode:screen"></div>';
+          if (Math.abs(dt) < 0.035) trHTML += '<div style="position:absolute;inset:0;background:#000;opacity:.85"></div>';
+          trOp = 1;
+        } else if (ty === 'iris' && Math.abs(dt) < 0.25) {
+          var rr = dt < 0 ? 1300 * (1 - ease((dt + 0.25) / 0.25)) : 1300 * ease(dt / 0.25);
+          clip = 'circle(' + Math.max(0, rr).toFixed(0) + 'px at ' + IRIS[0] + 'px ' + IRIS[1] + 'px)';
+          trHTML = '<div style="position:absolute;left:' + (IRIS[0] - rr).toFixed(0) + 'px;top:' + (IRIS[1] - rr).toFixed(0) + 'px;width:' + (2 * rr).toFixed(0) + 'px;height:' + (2 * rr).toFixed(0) + 'px;border-radius:50%;border:10px solid ' + T.acc + ';box-shadow:0 0 40px ' + T.acc + '"></div>';
+          trOp = 1;
+        } else if (ty === 'shutter' && dt > -0.3 && dt < 0.3) {
+          for (var sI = 0; sI < 6; sI++) {
+            var dl = sI * 0.03, cov = dt < 0 ? ease((dt + 0.3 - dl) / 0.15) : 1 - ease((dt - dl) / 0.15);
+            cov = clamp(cov, 0, 1);
+            trHTML += '<div style="position:absolute;left:0;right:0;top:' + (sI * 320) + 'px;height:' + (320 * cov + 1).toFixed(0) + 'px;background:rgb(' + T.deep + ');border-bottom:3px solid ' + T.acc + '"></div>';
+          }
+          trOp = 1;
+        } else if (ty === 'jump' && dt >= 0 && dt < 0.4) {
+          sc = dt < 0.07 ? 1.12 : 1 + 0.12 * (1 - ease((dt - 0.07) / 0.33));
+        }
       }
       for (var j = 0; j < PUN.length; j++) { var d = t - PUN[j][0]; if (d >= 0 && d < 0.5) { var e = Math.exp(-d * 9); kick = Math.max(kick, PUN[j][1] * e); fl = Math.max(fl, PUN[j][1] * 4 * e); } }
       var bt = tr % BEAT, pulse = 1 + PULSE * Math.exp(-bt * 9) + kick;
       var dr = Math.sin(tr * 0.7) * 6;
-      $('fxi').style.transform = 'translate(' + (x + dr).toFixed(1) + 'px,0) scale(' + pulse.toFixed(4) + ')';
-      $('fxi').style.filter = bl > 0.3 ? 'blur(' + bl.toFixed(1) + 'px)' : 'none';
+      var simple = y === 0 && sc === 1;
+      $('fxi').style.transform = simple ? 'translate(' + (x + dr).toFixed(1) + 'px,0) scale(' + pulse.toFixed(4) + ')' : 'translate(' + (x + dr).toFixed(1) + 'px,' + y.toFixed(1) + 'px) scale(' + (pulse * sc).toFixed(4) + ')';
+      var f = (bl > 0.3 ? 'blur(' + bl.toFixed(1) + 'px)' : '') + (br !== 1 ? ' brightness(' + br.toFixed(2) + ') contrast(1.2)' : '') + extra;
+      $('fxi').style.filter = f ? f : 'none';
+      $('fx').style.clipPath = clip;
+      trEl.innerHTML = trHTML; trEl.style.opacity = trOp;
       $('flash').style.opacity = clamp(Math.max(fl * WF, popFlash * 0.35), 0, 0.6).toFixed(3);
     }
 
@@ -173,7 +224,7 @@
       B: B, T: T, pc: pc, star: starPath, vivid: vivid, rgba: rgba, usd: usd, clamp: clamp, ease: ease, inout: inout, back: back, STAR: STAR,
       el: function (html, cls, parent) { var d = document.createElement('div'); d.className = cls || ''; d.innerHTML = html || ''; (parent || $('sc')).appendChild(d); return d; },
       img: function (src, cls) { var i = document.createElement('img'); i.src = src; i.className = cls || ''; i.style.position = 'absolute'; $('sc').appendChild(i); return i; },
-      plate: function (html, rect, fs) { var d = K.el('<div class="in">' + html + '</div><div class="sh"></div>', 'gl3'); K.box(d, rect); if (fs) d.style.fontSize = fs + 'px'; return d; },
+      plate: function (html, rect, fs) { var d = K.el('<div class="in">' + html + '</div><div class="sh"></div><i class="c1"></i><i class="c2"></i>', 'gl3'); K.box(d, rect); if (fs) d.style.fontSize = fs + 'px'; return d; },
       box: function (el, r) { el.style.left = r[0] + 'px'; el.style.top = r[1] + 'px'; el.style.width = r[2] + 'px'; el.style.height = r[3] + 'px'; },
       // Вход/выход с пружиной, размытием и наклоном. from: 'r','l','b','t','z' (из глубины). out — время ухода (необязательно).
       slam: function (el, t, at, from, out, outTo) {

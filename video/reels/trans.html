@@ -1,0 +1,26 @@
+<!doctype html>
+<!-- Проба стилей для владельца: 7 переходов подряд (по одному на склейку) и темы/плашки/шрифты (?theme=&plate=&font=). -->
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="engine/kit.css"><style>.top{font-size:80px}.lb{font-size:64px}</style></head><body>
+<script src="work/wear/vdata.js"></script>
+<script src="engine/kit.js"></script>
+<script>
+var q = {}; location.search.replace(/[?&](\w+)=([^&]+)/g, function (_, k, v) { q[k] = decodeURIComponent(v); });
+var TR = ['whip', 'glitch', 'zoom', 'burn', 'iris', 'shutter', 'jump'], NAMES = { whip: 'рывок', glitch: 'глитч', zoom: 'пролёт сквозь', burn: 'засвет плёнки', iris: 'диафрагма', shutter: 'шторки', jump: 'жёсткая склейка' };
+var V = window.V, E = {};
+KIT.run({
+  base: 'work/wear/', look: { theme: q.theme || 'ember', plate: q.plate || 'glass', font: q.font || 'display' }, pulse: 0,
+  cuts: TR.map(function (tr, i) { return [1.2 + i * 1.2, tr]; }), wm: { pos: [[70, 446], [620, 446]] },
+  init: function (K) {
+    E.top = K.plate('', [70, 210, 940, 220]); E.top.classList.add('top');
+    E.guns = V.items.slice(0, 2).map(function (it) { return K.gun3d(K.B + it.img, [130, 700, 820, 420], 18, 3); });
+    E.lb = K.plate('', [70, 1180, 810, 200]); E.lb.classList.add('lb');
+  },
+  scene: function (t, K) {
+    var i = Math.min(TR.length, Math.floor(t / 1.2)), nm = i === 0 ? 'Пример плашки' : 'Переход: <span class="g">' + NAMES[TR[i - 1]] + '</span>';
+    E.top.querySelector('.in').innerHTML = q.theme ? 'Тема: <span class="g">' + q.theme + '</span>' : nm;
+    E.lb.querySelector('.in').innerHTML = 'Цена <span class="g">' + K.usd(V.items[i % 2].cents) + '</span>';
+    K.slam(E.top, t, 0.05, 'z'); K.slam(E.lb, t, 0.1, 'b');
+    E.guns.forEach(function (g, k) { g.pose(K.tr, { rz: -8, ry: Math.sin(K.tr * 0.9) * 30, rx: 10, op: k === i % 2 ? 1 : 0 }); });
+  }
+});
+</script></body></html>

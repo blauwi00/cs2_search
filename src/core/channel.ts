@@ -207,6 +207,8 @@ export async function composeChannelPost(d: D1Database, slot: Slot, now: number)
     return finish(p?.text ?? null, p?.lead ?? null, p ? { title: 'Растут в цене', subtitle: 'неделя к месяцу', up: p.up?.map(row) } : null);
   }
   const cases = await caseStats(d);
+  // «Кейсы» приостановлены 28.11.2026: «за сутки к средней за месяц» считалось по файлу средних CSGO Trader (средняя за месяц завышена → ложные «обвалы» −35…−38%).
+  if (slot === 'cases' && CASES_PAUSED) return null;
   if (slot === 'cases') {
     const entries: ScanEntry[] = cases.length ? cases.map((c) => ({ name: c.name, offers: [], s7: null, s30: null, steam: null, sa: { d1: c.d1, d7: c.d7, d30: c.d30, d90: null } })) : fresh ?? [];
     const p = buildPostLead('cases', entries, fx, now);
@@ -227,6 +229,8 @@ export async function composeChannelPost(d: D1Database, slot: Slot, now: number)
   } : null;
   return finish(weeklyPost(cases, week, { total: u?.n ?? 0, week: u?.w ?? 0 }, now), leader?.name ?? null, card);
 }
+
+export const CASES_PAUSED = true;
 
 /** Данные для картинки поста (рисует сборщик). Все суммы уже строками в долларах. */
 export interface PostCard {
@@ -283,8 +287,8 @@ export async function composeRubric(d: D1Database, kind: RubricKind, fresh: Scan
     }
   }
   if (kind === 'tracked') {
-    const rows = (await d.prepare(`SELECT i.name AS name, COUNT(DISTINCT w.telegram_id) AS n FROM watchlist w JOIN items i ON i.id = w.item_id
-      WHERE w.active = 1 GROUP BY w.item_id HAVING n >= ? ORDER BY n DESC, i.name LIMIT 7`).bind(TRACKED_MIN_USERS).all<{ name: string; n: number }>()).results;
+    const rows = (await d.prepare(`SELECT i.market_hash_name AS name, COUNT(DISTINCT w.telegram_id) AS n FROM watchlist w JOIN items i ON i.id = w.item_id
+      WHERE w.active = 1 GROUP BY w.item_id HAVING n >= ? ORDER BY n DESC, i.market_hash_name LIMIT 7`).bind(TRACKED_MIN_USERS).all<{ name: string; n: number }>()).results;
     const total = (await d.prepare('SELECT COUNT(DISTINCT telegram_id) AS n FROM watchlist WHERE active = 1').first<{ n: number }>())?.n ?? 0;
     const text = trackedPost(rows, total, now);
     if (text) return { text, image: rows[0] ? await itemImage(d, rows[0].name, fresh) : null, card: null };

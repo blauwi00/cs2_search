@@ -1,3 +1,4 @@
+import { MAJOR_TAG, MAJOR_MIN_LISTINGS, MAJOR_FRESH_SEC } from '../core/major.ts';
 import { funnel, type Funnel } from '../storage/db.ts';
 import { listCopies } from '../core/origin.ts';
 import { SITES, loadRefLinks, checkRefUrl, setRefStmt } from '../core/sites.ts';
@@ -64,6 +65,15 @@ export async function channelCommand(h: H, arg: string): Promise<void> {
 
 export async function postPreview(h: H, arg: string): Promise<void> {
   if (!h.isAdmin) return;
+  if (arg.trim() === 'major') {
+    // Проверка «Табло мейджора»: что есть в живых ценах Steam (домашний сборщик) с тегом мейджора.
+    const r = await h.d.prepare(`SELECT COUNT(*) AS n, SUM(listings >= ?) AS ok, SUM(at >= ?) AS fresh, SUM(name LIKE '%Souvenir Package') AS packs, MAX(at) AS last FROM steam_live WHERE name LIKE ?`)
+      .bind(MAJOR_MIN_LISTINGS, h.now - MAJOR_FRESH_SEC, `%${MAJOR_TAG}%`).first<{ n: number; ok: number | null; fresh: number | null; packs: number | null; last: number | null }>();
+    const pass = Number(await getMeta(h.d, 'steam_live_pass_at')) || 0;
+    return say(h, [`🏆 <b>Табло мейджора: данные</b>`, `Предметов «${MAJOR_TAG}» в живых ценах: <b>${r?.n ?? 0}</b>`, `из них с ${MAJOR_MIN_LISTINGS}+ объявлениями: ${r?.ok ?? 0}, свежих: ${r?.fresh ?? 0}, сувенирных наборов: ${r?.packs ?? 0}`,
+      `Последний полный обход Steam: ${pass ? new Date(pass * 1000).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : 'не было'}`,
+      (r?.n ?? 0) ? 'Пост: <code>/post rubric</code>' : 'Табло не соберётся: домашний сборщик ещё не прислал эти предметы.'].join('\n'));
+  }
   const slot = ALL_SLOTS.find((s) => s === arg.trim()) ?? 'ideas';
   const p = await composeChannelPost(h.d, slot, h.now);
   if (!p) return say(h, `Для «${SLOT_RU[slot]}» сейчас нечего публиковать — нет подходящих данных. Другие: <code>/post ideas</code>, <code>/post rubric</code>, <code>/post trends</code>, <code>/post cases</code>, <code>/post weekly</code>`);

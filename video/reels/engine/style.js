@@ -100,3 +100,37 @@
 
   window.STYLE = S;
 })();
+
+// ── Расположения текста (50 = 10 приёмов × 5 мест). Как делают в TikTok: крючок-плашка сверху, огромное слово по центру, нижняя треть,
+// субтитры по одному слову с подсветкой, столбик слов сбоку, наклонный стикер у предмета, верх+низ, печать по буквам, слово-гигант с подписью, список-лесенка.
+// Все места — внутри безопасных полос (сверху ниже 200, снизу выше 1470, справа до 900 на высоте 700–1600).
+(function () {
+  var S = window.STYLE;
+  var MODES = ['card', 'huge', 'third', 'karaoke', 'column', 'sticker', 'sandwich', 'typer', 'giant', 'ladder'];
+  var SPOTS = [[210, 'c'], [620, 'l'], [1050, 'c'], [430, 'r'], [820, 'c']];
+  S.text = []; for (var n = 0; n < 50; n++) S.text.push({ mode: MODES[n % 10], spot: SPOTS[Math.floor(n / 10)] });
+  // Рисует подпись words (массив слов) в контейнер box (div на весь кадр) в момент t (t0 — начало). Возвращает ничего; детерминированно.
+  S.drawText = function (box, L, words, t, t0, K) {
+    var u = t - t0, y = L.spot[0], al = L.spot[1], h = '', i, w, p;
+    var X = function (wd) { return al === 'l' ? 70 : al === 'r' ? 880 - wd : 540 - wd / 2; };
+    var pl = function (x, y2, wd, ht, inner, fs, extra) { return '<div class="gl3" style="left:' + x + 'px;top:' + y2 + 'px;width:' + wd + 'px;height:' + ht + 'px;font-size:' + fs + 'px;white-space:normal;line-height:1.05;padding:0 24px;' + (extra || '') + '"><div class="in">' + inner + '</div></div>'; };
+    var pop = function (k) { var e = K.back(K.clamp(k, 0, 1)); return 'transform:scale(' + e.toFixed(3) + ');opacity:' + (k > 0 ? 1 : 0); };
+    var txt = words.join(' '), last = words.length - 1;
+    switch (L.mode) {
+      case 'card': h = pl(X(900), y, 900, 210, words.slice(0, last).join(' ') + ' <span class="g">' + words[last] + '</span>', 76, pop(u / 0.35)); break;
+      case 'huge': h = pl(X(940), y, 940, 300, '<span class="g">' + txt + '</span>', 120, pop(u / 0.3) + ';letter-spacing:-4px'); break;
+      case 'third': h = pl(X(810), Math.max(y, 1180), 810, 160, txt, 64, 'transform:translateX(' + ((1 - K.ease(u / 0.4)) * -900).toFixed(0) + 'px)'); break;
+      case 'karaoke': // субтитры: по одному слову, текущее — акцентом и крупнее
+        var cur = Math.min(last, Math.floor(u / 0.45)), win = words.slice(Math.max(0, cur - 1), cur + 2);
+        h = pl(X(900), y, 900, 170, win.map(function (ww) { return ww === words[cur] ? '<span class="g" style="font-size:1.25em">' + ww + '</span>' : '<span style="opacity:.75">' + ww + '</span>'; }).join(' '), 70); break;
+      case 'column': for (i = 0; i <= last; i++) { p = K.clamp((u - i * 0.25) / 0.3, 0, 1); h += pl(al === 'r' ? 480 : 70, y + i * 120, 400, 105, i === last ? '<span class="g">' + words[i] + '</span>' : words[i], 60, 'transform:translateX(' + ((1 - K.ease(p)) * (al === 'r' ? 500 : -500)).toFixed(0) + 'px);opacity:' + (p > 0 ? 1 : 0)); } break;
+      case 'sticker': h = pl(X(620), y, 620, 190, txt, 62, pop(u / 0.35) + ';rotate:' + (al === 'r' ? 6 : -6) + 'deg'); break;
+      case 'sandwich': var half = Math.ceil(words.length / 2);
+        h = pl(70, 230, 940, 170, words.slice(0, half).join(' '), 70, pop(u / 0.3)) + pl(70, 1290, 810, 160, '<span class="g">' + words.slice(half).join(' ') + '</span>', 70, pop((u - 0.4) / 0.3)); break;
+      case 'typer': var nC = Math.min(txt.length, Math.floor(u * 16)); h = pl(X(900), y, 900, 170, txt.slice(0, nC) + '<span class="g">' + (Math.floor(u * 2.2) % 2 ? '|' : '&nbsp;') + '</span>', 64, 'justify-content:flex-start;padding-left:40px'); break;
+      case 'giant': h = pl(X(940), y, 940, 230, '<span class="g" style="font-size:2em;letter-spacing:-6px">' + words[last] + '</span>', 90, pop(u / 0.3)) + pl(X(700), y + 240, 700, 90, words.slice(0, last).join(' '), 44, pop((u - 0.3) / 0.3)); break;
+      default: for (i = 0; i <= last; i++) { p = K.clamp((u - i * 0.22) / 0.3, 0, 1); h += pl(70 + i * 70, y + i * 105, 560, 95, words[i], 54, pop(p)); }
+    }
+    box.innerHTML = h;
+  };
+})();

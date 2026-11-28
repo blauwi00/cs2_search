@@ -1,0 +1,38 @@
+<!doctype html>
+<!-- Медленный показ библиотеки стилей: ?part=trans|text|font|look — по одному варианту на шаг, с подписью номера. -->
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="engine/kit.css"><style>.lab{font-size:46px;font-weight:800}#tb .gl3{position:absolute}</style></head><body>
+<script src="work/wear/vdata.js"></script>
+<script src="engine/style.js"></script>
+<script src="engine/kit.js"></script>
+<script>
+var part = (location.search.match(/part=(\w+)/) || [])[1] || 'trans', STEP = { trans: 1.6, text: 1.6, font: 1.0, look: 1.4 }[part], V = window.V, E = {};
+var T0 = 0.8, NAMES = { whip: 'рывок', glitch: 'глитч', zoom: 'пролёт', burn: 'засвет', iris: 'диафрагма', shutter: 'шторки', jump: 'склейка', push: 'сдвиг', spin: 'вращение', split: 'створки' };
+var TXT = { card: 'плашка сверху', huge: 'огромный текст', third: 'нижняя треть', karaoke: 'субтитры по словам', column: 'столбик сбоку', sticker: 'стикер', sandwich: 'верх + низ', typer: 'печать', giant: 'слово-гигант', ladder: 'лесенка' };
+var idx = function (t) { return Math.max(0, Math.min(49, Math.floor((t - T0) / STEP))); };
+var cfg = {
+  base: 'work/wear/', pulse: 0, wm: { pos: [[700, 1640]] },
+  look: part === 'font' ? { pal: 3, plate: 0, grad: 0, font: 0 } : {},
+  cuts: part === 'trans' ? Array.apply(null, Array(50)).map(function (_, i) { return [T0 + i * STEP, i]; }) : [],
+  init: function (K) {
+    E.lab = K.plate('', [70, 1490, 810, 110]); E.lab.classList.add('lab');
+    E.guns = V.items.slice(0, 3).map(function (it) { return K.gun3d(K.B + it.img, [130, 700, 820, 420], 16, 3); });
+    E.tb = K.el('', ''); E.tb.id = 'tb'; E.tb.style.cssText = 'position:absolute;inset:0';
+    if (part === 'font') { E.css = document.createElement('style'); document.head.appendChild(E.css);
+      // Заранее подгружаем все 50 шрифтов, чтобы в кадре не мелькал запасной.
+      K.el(STYLE.font.map(function (F) { return '<span style="font-family:' + F.fam.replace(/"/g, '') + '">Цена Скина 123</span>'; }).join(''), '').style.cssText = 'position:absolute;left:-5000px;top:0;opacity:0'; }
+    if (part !== 'text') { E.big = K.plate('', [70, 230, 940, 260]); E.big.style.fontSize = '78px'; }
+  },
+  scene: function (t, K) {
+    var n = idx(t), lab = '';
+    if (part === 'trans') { var tr = STYLE.trans[n]; lab = 'Переход ' + (n + 1) + '/50 · <span class="g">' + NAMES[tr.type] + ' ' + (tr.v + 1) + '</span>'; E.big.querySelector('.in').innerHTML = 'Цена <span class="g">' + K.usd(V.items[n % 3].cents) + '</span>'; }
+    if (part === 'font') { var F = STYLE.font[n]; E.css.textContent = '.gl3 .in{font-family:' + F.fam + ",'Inter Display';letter-spacing:" + F.sp + 'px;' + (F.upper ? 'text-transform:uppercase;' : '') + '}#big .in{font-size:' + (F.scale * 100) + '%}';
+      lab = 'Шрифт ' + (n + 1) + '/50 · <span class="g">' + F.fam.replace(/'|G_/g, '') + '</span>'; E.big.id = 'big'; E.big.querySelector('.in').innerHTML = 'Цена скина<br><span class="g">' + K.usd(V.items[0].cents) + '</span>'; }
+    if (part === 'text') { var L = STYLE.text[n]; lab = 'Текст ' + (n + 1) + '/50 · <span class="g">' + TXT[L.mode] + '</span>'; STYLE.drawText(E.tb, L, ['Сколько', 'стоит', 'этот', 'скин?'], t, T0 + n * STEP, K); }
+    E.lab.querySelector('.in').innerHTML = lab; K.slam(E.lab, t, 0.1, 'b');
+    if (E.big) K.slam(E.big, t, 0.15, 'z');
+    E.guns.forEach(function (g, k) { g.pose(K.tr, { rz: -8, ry: Math.sin(K.tr * 0.9) * 30, rx: 10, op: k === n % 3 ? 1 : 0 }); });
+  }
+};
+if (part === 'look') location.search.replace(/x/, '');
+KIT.run(cfg);
+</script></body></html>

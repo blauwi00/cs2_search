@@ -189,57 +189,97 @@
       for (var i = 0; i < CUTS.length; i++) {
         var dt = t - CUTS[i][0], ty = CUTS[i][1], tv = CUTS[i][2], fr = Math.floor(tr * 30), sg = tv % 2 ? -1 : 1;
         if (ty === 'whip') {
-          var vert = tv >= 3;
-          if (dt > -WH && dt < 0) { var a = ease((dt + WH) / WH); if (vert) y = -a * WD * sg; else x = -a * WD * sg; bl = a * WB; }
-          if (dt >= 0 && dt < WH) { var b = 1 - ease(dt / WH); if (vert) y = b * WD * sg; else x = b * WD * sg; bl = b * WB; fl = Math.max(fl, b); }
+          // 5 вариантов: вправо / влево / по диагонали / вверх / вниз.
+          var DX = [1, -1, 0.7, 0, 0][tv], DY = [0, 0, 0.7, -1, 1][tv];
+          if (dt > -WH && dt < 0) { var a = ease((dt + WH) / WH); x = -a * WD * DX; y = -a * WD * DY; bl = a * WB; }
+          if (dt >= 0 && dt < WH) { var b = 1 - ease(dt / WH); x = b * WD * DX; y = b * WD * DY; bl = b * WB; fl = Math.max(fl, b); }
         } else if (ty === 'push' && Math.abs(dt) < 0.2) {
-          var pu = dt < 0 ? -ease((dt + 0.2) / 0.2) : 1 - ease(dt / 0.2), axis = tv % 4;
-          if (axis === 0) x = pu * 1080; else if (axis === 1) x = -pu * 1080; else if (axis === 2) y = pu * 1920; else y = -pu * 1920;
+          // 5 вариантов: экран уезжает вправо / влево / вниз / вверх / по диагонали.
+          var pu = dt < 0 ? -ease((dt + 0.2) / 0.2) : 1 - ease(dt / 0.2);
+          x = pu * 1080 * [1, -1, 0, 0, 0.8][tv]; y = pu * 1920 * [0, 0, 1, -1, 0.6][tv];
           bl = (1 - Math.abs(dt) / 0.2) * 10;
-        } else if (ty === 'spin' && Math.abs(dt) < 0.22) {
-          var sp = 1 - Math.abs(dt) / 0.22; extra = ''; sc = 1 + 0.3 * sp; bl = 14 * sp; fl = Math.max(fl, sp * 0.5);
-          $('fxi').style.rotate = ((dt < 0 ? 1 : -1) * sg * 28 * sp).toFixed(2) + 'deg';
+        } else if (ty === 'spin' && Math.abs(dt) < [0.22, 0.22, 0.3, 0.35, 0.25][tv]) {
+          // 5 вариантов: доворот 28° / в другую сторону / полоборота / полный оборот с уменьшением / «бочка» по оси.
+          var SW = [0.22, 0.22, 0.3, 0.35, 0.25][tv], sp = 1 - Math.abs(dt) / SW, ang = [28, -28, 90, 180, 0][tv];
+          sc = tv === 3 ? 1 - 0.5 * sp : 1 + 0.3 * sp; bl = 14 * sp; fl = Math.max(fl, sp * 0.5);
+          $('fxi').style.rotate = tv === 4 ? '0deg' : ((dt < 0 ? 1 : -1) * ang * sp).toFixed(2) + 'deg';
+          if (tv === 4) { $('fxi').style.rotate = 'y ' + ((dt < 0 ? 1 : -1) * 80 * sp).toFixed(1) + 'deg'; }
         } else if (ty === 'split' && Math.abs(dt) < 0.28) {
-          var cv = dt < 0 ? ease((dt + 0.28) / 0.28) : 1 - ease(dt / 0.28), hz = tv % 2 === 0;
-          var A = hz ? 'left:0;top:0;bottom:0;width:' + (540 * cv) + 'px' : 'left:0;right:0;top:0;height:' + (960 * cv) + 'px';
-          var Bp = hz ? 'right:0;top:0;bottom:0;width:' + (540 * cv) + 'px' : 'left:0;right:0;bottom:0;height:' + (960 * cv) + 'px';
-          var fillS = 'background:linear-gradient(' + (hz ? 90 : 180) + 'deg,rgb(' + T.deep + '),rgb(' + T.mid + '));box-shadow:0 0 40px ' + T.acc;
-          trHTML = '<div style="position:absolute;' + A + ';' + fillS + '"></div><div style="position:absolute;' + Bp + ';' + fillS + '"></div>'; trOp = 1;
-        } else if (ty === 'glitch' && Math.abs(dt) < 0.14) {
-          var k2 = 1 - Math.abs(dt) / 0.14;
+          // 5 вариантов: створки сбоку / сверху-снизу / по диагонали / 4 угла / 3 полосы.
+          var cv = dt < 0 ? ease((dt + 0.28) / 0.28) : 1 - ease(dt / 0.28);
+          var fillS = 'background:linear-gradient(135deg,rgb(' + T.deep + '),rgb(' + T.mid + '));box-shadow:0 0 40px ' + T.acc + ';';
+          var parts = tv === 0 ? ['left:0;top:0;bottom:0;width:' + 540 * cv + 'px', 'right:0;top:0;bottom:0;width:' + 540 * cv + 'px']
+            : tv === 1 ? ['left:0;right:0;top:0;height:' + 960 * cv + 'px', 'left:0;right:0;bottom:0;height:' + 960 * cv + 'px']
+            : tv === 2 ? ['left:-500px;top:-500px;width:2100px;height:' + 1200 * cv + 'px;transform:rotate(-30deg);transform-origin:0 0', 'right:-500px;bottom:-500px;width:2100px;height:' + 1200 * cv + 'px;transform:rotate(-30deg);transform-origin:100% 100%']
+            : tv === 3 ? ['left:0;top:0;width:' + 540 * cv + 'px;height:' + 960 * cv + 'px', 'right:0;top:0;width:' + 540 * cv + 'px;height:' + 960 * cv + 'px', 'left:0;bottom:0;width:' + 540 * cv + 'px;height:' + 960 * cv + 'px', 'right:0;bottom:0;width:' + 540 * cv + 'px;height:' + 960 * cv + 'px']
+            : ['left:0;top:0;width:' + 1080 * cv + 'px;height:640px', 'right:0;top:640px;width:' + 1080 * cv + 'px;height:640px', 'left:0;top:1280px;width:' + 1080 * cv + 'px;height:640px'];
+          parts.forEach(function (st) { trHTML += '<div style="position:absolute;' + st + ';' + fillS + '"></div>'; }); trOp = 1;
+        } else if (ty === 'glitch' && Math.abs(dt) < 0.14 + tv * 0.03) {
+          // 5 вариантов: полосы / RGB-сдвиг / пиксели-блоки / вертикальные разрывы / «битый» кадр с инверсией.
+          var W2 = 0.14 + tv * 0.03, k2 = 1 - Math.abs(dt) / W2;
           x = (hash(fr + i * 7) - 0.5) * 120 * k2; y = (hash(fr + 3) - 0.5) * 30 * k2;
           extra = ' drop-shadow(' + (8 * k2).toFixed(1) + 'px 0 0 rgba(255,0,80,.8)) drop-shadow(' + (-8 * k2).toFixed(1) + 'px 0 0 rgba(0,220,255,.8))';
-          for (var q = 0; q < 8; q++) { var hy = hash(fr * 13 + q), hh = 10 + hash(fr * 7 + q) * 70; trHTML += '<div style="position:absolute;left:0;right:0;top:' + (hy * 1920).toFixed(0) + 'px;height:' + hh.toFixed(0) + 'px;background:' + T.acc + ';mix-blend-mode:difference;opacity:' + (0.5 + 0.5 * hash(fr + q * 5)).toFixed(2) + '"></div>'; }
+          for (var q = 0; q < 10; q++) {
+            var hy = hash(fr * 13 + q), hh = 10 + hash(fr * 7 + q) * 70, hx = hash(fr * 3 + q * 11), op = (0.5 + 0.5 * hash(fr + q * 5)).toFixed(2);
+            if (tv === 0) trHTML += '<div style="position:absolute;left:0;right:0;top:' + (hy * 1920).toFixed(0) + 'px;height:' + hh.toFixed(0) + 'px;background:' + T.acc + ';mix-blend-mode:difference;opacity:' + op + '"></div>';
+            else if (tv === 2) trHTML += '<div style="position:absolute;left:' + (hx * 1000).toFixed(0) + 'px;top:' + (hy * 1840).toFixed(0) + 'px;width:' + (60 + hh * 2).toFixed(0) + 'px;height:' + (40 + hh).toFixed(0) + 'px;background:' + (q % 2 ? T.acc : '#fff') + ';mix-blend-mode:difference"></div>';
+            else if (tv === 3) trHTML += '<div style="position:absolute;top:0;bottom:0;left:' + (hx * 1080).toFixed(0) + 'px;width:' + (6 + hh / 3).toFixed(0) + 'px;background:' + T.acc + ';mix-blend-mode:difference;opacity:' + op + '"></div>';
+          }
+          if (tv === 1) { extra = ' drop-shadow(' + (30 * k2).toFixed(1) + 'px 0 0 rgba(255,0,60,.9)) drop-shadow(' + (-30 * k2).toFixed(1) + 'px 0 0 rgba(0,240,255,.9))'; x *= 0.3; }
+          if (tv === 4) { extra += fr % 2 ? ' invert(1) hue-rotate(180deg)' : ''; sc = 1 + 0.08 * k2 * (fr % 3); }
           trOp = 1;
         } else if (ty === 'zoom' && Math.abs(dt) < 0.22) {
-          if (dt < 0) { var u = ease((dt + 0.22) / 0.22); sc = 1 + 1.6 * u; bl = 18 * u; } else { var v = 1 - ease(dt / 0.22); sc = 1 - 0.45 * v; bl = 18 * v; }
-          fl = Math.max(fl, (1 - Math.abs(dt) / 0.22) * 0.6);
+          // 5 вариантов: влёт / вылет / влёт с поворотом / сквозь с тоннелем / «удар» наружу.
+          var zin = tv === 1 || tv === 4 ? -1 : 1, zu = dt < 0 ? ease((dt + 0.22) / 0.22) : 1 - ease(dt / 0.22);
+          sc = dt < 0 ? (zin > 0 ? 1 + 1.6 * zu : 1 - 0.7 * zu) : (zin > 0 ? 1 - 0.45 * zu : 1 + 1.2 * zu);
+          bl = (tv === 4 ? 6 : 18) * zu; fl = Math.max(fl, zu * 0.6);
+          if (tv === 2) $('fxi').style.rotate = ((dt < 0 ? 1 : -1) * 20 * zu).toFixed(2) + 'deg';
+          if (tv === 3) { for (var rI = 1; rI < 8; rI++) { var rad = ((rI * 160 + zu * 700) % 1300); trHTML += '<div style="position:absolute;left:' + (540 - rad) + 'px;top:' + (960 - rad) + 'px;width:' + 2 * rad + 'px;height:' + 2 * rad + 'px;border-radius:50%;border:4px solid ' + T.acc + ';opacity:' + (zu * 0.7).toFixed(2) + '"></div>'; } trOp = 1; }
         } else if (ty === 'burn' && dt > -0.15 && dt < 0.3) {
-          var k3 = dt < 0 ? (dt + 0.15) / 0.15 : 1 - dt / 0.3, side = i % 2 ? 'left' : 'right';
-          br = 1 + 0.8 * k3; y = (fr % 2 ? 8 : 0) * k3;
-          trHTML = '<div style="position:absolute;inset:0;background:radial-gradient(ellipse at ' + side + ' 40%,rgba(255,200,120,' + (0.95 * k3).toFixed(2) + '),rgba(255,80,20,' + (0.7 * k3).toFixed(2) + ') 35%,rgba(120,10,0,' + (0.4 * k3).toFixed(2) + ') 60%,transparent 80%);mix-blend-mode:screen"></div>';
+          // 5 вариантов: оранжевый засвет сбоку / белая вспышка / фиолетовая утечка света / чёрная «склейка плёнки» / пятна прожога.
+          var k3 = dt < 0 ? (dt + 0.15) / 0.15 : 1 - dt / 0.3, side = ['right', 'center', 'left', 'top', 'bottom'][tv];
+          var cols = [['255,200,120', '255,80,20', '120,10,0'], ['255,255,255', '255,240,220', '200,200,200'], ['255,120,255', '120,60,255', '40,0,90'], ['0,0,0', '0,0,0', '0,0,0'], ['255,220,140', '255,120,40', '90,20,0']][tv];
+          br = tv === 3 ? 1 - 0.7 * k3 : 1 + 0.8 * k3; y = (fr % 2 ? 8 : 0) * k3;
+          if (tv === 4) for (var bI = 0; bI < 6; bI++) trHTML += '<div style="position:absolute;left:' + (hash(i * 9 + bI) * 900) + 'px;top:' + (hash(i * 5 + bI) * 1700) + 'px;width:' + (160 + 240 * k3) + 'px;height:' + (160 + 240 * k3) + 'px;border-radius:50%;background:radial-gradient(rgba(255,240,200,' + k3 + '),rgba(255,90,0,' + (0.7 * k3) + ') 40%,transparent 70%);mix-blend-mode:screen"></div>';
+          else trHTML = '<div style="position:absolute;inset:0;background:radial-gradient(ellipse at ' + side + ' 40%,rgba(' + cols[0] + ',' + (0.95 * k3).toFixed(2) + '),rgba(' + cols[1] + ',' + (0.7 * k3).toFixed(2) + ') 35%,rgba(' + cols[2] + ',' + (0.4 * k3).toFixed(2) + ') 60%,transparent 80%);mix-blend-mode:' + (tv === 3 ? 'normal' : 'screen') + '"></div>';
           if (Math.abs(dt) < 0.035) trHTML += '<div style="position:absolute;inset:0;background:#000;opacity:.85"></div>';
           trOp = 1;
         } else if (ty === 'iris' && Math.abs(dt) < 0.25) {
-          var rr = dt < 0 ? 1300 * (1 - ease((dt + 0.25) / 0.25)) : 1300 * ease(dt / 0.25);
-          clip = 'circle(' + Math.max(0, rr).toFixed(0) + 'px at ' + IRIS[0] + 'px ' + IRIS[1] + 'px)';
-          trHTML = '<div style="position:absolute;left:' + (IRIS[0] - rr).toFixed(0) + 'px;top:' + (IRIS[1] - rr).toFixed(0) + 'px;width:' + (2 * rr).toFixed(0) + 'px;height:' + (2 * rr).toFixed(0) + 'px;border-radius:50%;border:10px solid ' + T.acc + ';box-shadow:0 0 40px ' + T.acc + '"></div>';
-          trOp = 1;
+          // 5 вариантов формы: круг / ромб / квадрат / звезда / круг из угла.
+          var rr = dt < 0 ? 1300 * (1 - ease((dt + 0.25) / 0.25)) : 1300 * ease(dt / 0.25), cx0 = tv === 4 ? 0 : IRIS[0], cy0 = tv === 4 ? 1920 : IRIS[1];
+          if (tv === 4) rr *= 1.7;
+          var R2 = Math.max(0, rr);
+          if (tv === 1) clip = 'polygon(' + cx0 + 'px ' + (cy0 - R2) + 'px,' + (cx0 + R2) + 'px ' + cy0 + 'px,' + cx0 + 'px ' + (cy0 + R2) + 'px,' + (cx0 - R2) + 'px ' + cy0 + 'px)';
+          else if (tv === 2) clip = 'inset(' + Math.max(0, cy0 - R2) + 'px ' + Math.max(0, 1080 - cx0 - R2) + 'px ' + Math.max(0, 1920 - cy0 - R2) + 'px ' + Math.max(0, cx0 - R2) + 'px)';
+          else if (tv === 3) { var pts = []; for (var st = 0; st < 10; st++) { var an2 = st * Math.PI / 5 - Math.PI / 2, rs = st % 2 ? R2 * 0.5 : R2 * 1.2; pts.push((cx0 + rs * Math.cos(an2)).toFixed(0) + 'px ' + (cy0 + rs * Math.sin(an2)).toFixed(0) + 'px'); } clip = 'polygon(' + pts.join(',') + ')'; }
+          else clip = 'circle(' + R2.toFixed(0) + 'px at ' + cx0 + 'px ' + cy0 + 'px)';
+          if (tv === 0 || tv === 4) { trHTML = '<div style="position:absolute;left:' + (cx0 - rr).toFixed(0) + 'px;top:' + (cy0 - rr).toFixed(0) + 'px;width:' + (2 * rr).toFixed(0) + 'px;height:' + (2 * rr).toFixed(0) + 'px;border-radius:50%;border:10px solid ' + T.acc + ';box-shadow:0 0 40px ' + T.acc + '"></div>'; trOp = 1; }
         } else if (ty === 'shutter' && dt > -0.3 && dt < 0.3) {
-          for (var sI = 0; sI < 6; sI++) {
-            var dl = sI * 0.03, cov = dt < 0 ? ease((dt + 0.3 - dl) / 0.15) : 1 - ease((dt - dl) / 0.15);
-            cov = clamp(cov, 0, 1);
-            trHTML += '<div style="position:absolute;left:0;right:0;top:' + (sI * 320) + 'px;height:' + (320 * cov + 1).toFixed(0) + 'px;background:rgb(' + T.deep + ');border-bottom:3px solid ' + T.acc + '"></div>';
+          // 5 вариантов: горизонтальные шторки / вертикальные / наискосок / шахматка / жалюзи из центра.
+          var NS = [6, 5, 8, 24, 10][tv];
+          for (var sI = 0; sI < NS; sI++) {
+            var dl = (tv === 4 ? Math.abs(sI - NS / 2) : sI % 8) * 0.025, cov = dt < 0 ? ease((dt + 0.3 - dl) / 0.15) : 1 - ease((dt - dl) / 0.15);
+            cov = clamp(cov, 0, 1); var fill = 'background:rgb(' + T.deep + ');';
+            if (tv === 0) trHTML += '<div style="position:absolute;left:0;right:0;top:' + (sI * 320) + 'px;height:' + (320 * cov + 1).toFixed(0) + 'px;' + fill + 'border-bottom:3px solid ' + T.acc + '"></div>';
+            else if (tv === 1) trHTML += '<div style="position:absolute;top:0;bottom:0;left:' + (sI * 216) + 'px;width:' + (216 * cov + 1).toFixed(0) + 'px;' + fill + 'border-right:3px solid ' + T.acc + '"></div>';
+            else if (tv === 2) trHTML += '<div style="position:absolute;left:-600px;width:2400px;top:' + (sI * 300 - 300) + 'px;height:' + (300 * cov + 1).toFixed(0) + 'px;' + fill + 'transform:rotate(-20deg);border-bottom:3px solid ' + T.acc + '"></div>';
+            else if (tv === 3) { var cxI = sI % 4, cyI = Math.floor(sI / 4); trHTML += '<div style="position:absolute;left:' + (cxI * 270 + 135 - 135 * cov) + 'px;top:' + (cyI * 320 + 160 - 160 * cov) + 'px;width:' + (270 * cov) + 'px;height:' + (320 * cov) + 'px;' + fill + 'outline:2px solid ' + T.acc + '"></div>'; }
+            else trHTML += '<div style="position:absolute;left:0;right:0;top:' + (sI * 192 + 96 - 96 * cov) + 'px;height:' + (192 * cov + 1).toFixed(0) + 'px;' + fill + '"></div>';
           }
           trOp = 1;
         } else if (ty === 'jump' && dt >= 0 && dt < 0.4) {
-          sc = dt < 0.07 ? 1.12 : 1 + 0.12 * (1 - ease((dt - 0.07) / 0.33));
+          // 5 вариантов: наезд / наезд+белая вспышка / отъезд / чёрный кадр / наезд с тряской.
+          var ju = dt < 0.07 ? 1 : 1 - ease((dt - 0.07) / 0.33);
+          sc = tv === 2 ? 1 - 0.1 * ju : 1 + 0.12 * ju;
+          if (tv === 1 && dt < 0.1) fl = Math.max(fl, 1);
+          if (tv === 3 && dt < 0.07) { trHTML = '<div style="position:absolute;inset:0;background:#000"></div>'; trOp = 1; }
+          if (tv === 4) { x = (hash(fr) - 0.5) * 50 * ju; y = (hash(fr + 1) - 0.5) * 50 * ju; }
         }
       }
       for (var j = 0; j < PUN.length; j++) { var d = t - PUN[j][0]; if (d >= 0 && d < 0.5) { var e = Math.exp(-d * 9); kick = Math.max(kick, PUN[j][1] * e); fl = Math.max(fl, PUN[j][1] * 4 * e); } }
       var bt = tr % BEAT, pulse = 1 + PULSE * Math.exp(-bt * 9) + kick;
       var dr = Math.sin(tr * 0.7) * 6;
-      if (!CUTS.some(function (c) { return c[1] === 'spin' && Math.abs(t - c[0]) < 0.22; })) $('fxi').style.rotate = '0deg';
+      if (!CUTS.some(function (c) { return (c[1] === 'spin' || (c[1] === 'zoom' && c[2] === 2)) && Math.abs(t - c[0]) < 0.36; })) $('fxi').style.rotate = '0deg';
       var simple = y === 0 && sc === 1;
       $('fxi').style.transform = simple ? 'translate(' + (x + dr).toFixed(1) + 'px,0) scale(' + pulse.toFixed(4) + ')' : 'translate(' + (x + dr).toFixed(1) + 'px,' + y.toFixed(1) + 'px) scale(' + (pulse * sc).toFixed(4) + ')';
       var f = (bl > 0.3 ? 'blur(' + bl.toFixed(1) + 'px)' : '') + (br !== 1 ? ' brightness(' + br.toFixed(2) + ') contrast(1.2)' : '') + extra;

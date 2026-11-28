@@ -29,13 +29,23 @@
   }
 
   function run(cfg) {
-    var LOOK = cfg.look || {}; T = THEMES[LOOK.theme || 'ember'] || THEMES.ember;
+    var LOOK = cfg.look || {}, ST = window.STYLE, NUM = function (v) { return typeof v === 'number'; };
+    T = NUM(LOOK.pal) && ST ? ST.pal[LOOK.pal] : THEMES[LOOK.theme || 'ember'] || THEMES.ember;
     document.body.innerHTML = '<canvas id="bg" width="1080" height="1920"></canvas><div id="fx"><div id="fxi"><div id="sc"></div>' +
       '<div id="slabw"><div id="slab"><img id="slabimg"></div></div><canvas id="pc" width="1080" height="1920"></canvas><div id="pops"></div></div></div>' +
       '<div id="tr"></div><div id="flash"></div><div class="mb" id="mb"><img src="assets/avatar.png"><div><div class="t">Ценолов</div><div class="u">@cenolow_bot</div></div><div class="sh" id="mbsh"></div></div>' +
       '<canvas id="grain" width="540" height="960" style="width:1080px;height:1920px"></canvas>';
     ['bg', 'hi', 'mid', 'deep', 'edge', 'glow', 'acc'].forEach(function (k) { document.documentElement.style.setProperty('--' + k, T[k]); });
-    document.body.className = 'pl-' + (LOOK.plate || 'glass') + ' ft-' + (LOOK.font || 'display');
+    document.body.className = 'pl-' + (NUM(LOOK.plate) ? 'gen' : LOOK.plate || 'glass') + ' ft-' + (NUM(LOOK.font) ? 'gen' : LOOK.font || 'display');
+    // Сгенерированные плашка/шрифт: CSS вставляется в страницу; шрифты Google — из work/fonts/fonts.css.
+    var FONT = null, LAY = NUM(LOOK.layout) && ST ? ST.layout[LOOK.layout] : null, BGV = NUM(LOOK.bg) && ST ? ST.bg[LOOK.bg] : null;
+    if (ST && (NUM(LOOK.plate) || NUM(LOOK.font))) {
+      var css = '';
+      if (NUM(LOOK.plate)) css += ST.plateCss(ST.plate[LOOK.plate], T, ST.grad[NUM(LOOK.grad) ? LOOK.grad : LOOK.plate]);
+      if (NUM(LOOK.font)) { FONT = ST.font[LOOK.font]; css += '.gl3,.pop{font-family:' + FONT.fam + ',\'Inter Display\',sans-serif;letter-spacing:' + FONT.sp + 'px;' + (FONT.upper ? 'text-transform:uppercase;' : '') + '}.gl3 .in{font-size:' + (FONT.scale * 100).toFixed(0) + '%}'; }
+      var stl = document.createElement('style'); stl.textContent = css; document.head.appendChild(stl);
+      if (NUM(LOOK.font)) { var lk = document.createElement('link'); lk.rel = 'stylesheet'; lk.href = 'work/fonts/fonts.css'; document.head.appendChild(lk); }
+    }
     var B = cfg.base || 'work/', BEAT = cfg.beat || 0.48, PULSE = cfg.pulse == null ? 0.018 : cfg.pulse;
     var WH = 0.16, WD = (cfg.whip && cfg.whip.dist) || 620, WB = (cfg.whip && cfg.whip.blur) || 26, WF = (cfg.whip && cfg.whip.flash) || 0.45;
 
@@ -51,9 +61,10 @@
       var lx = 540 + 220 * Math.sin(t * 0.5), ly = 900 + 180 * Math.cos(t * 0.37);
       var g = bg.createRadialGradient(lx, ly, 0, lx, ly, 1100); g.addColorStop(0, 'rgba(' + T.glow + ',.55)'); g.addColorStop(.5, 'rgba(' + T.glow2 + ',.35)'); g.addColorStop(1, 'rgba(0,0,0,0)');
       bg.fillStyle = g; bg.fillRect(0, 0, 1080, 1920);
+      var gen = BGV ? ST.drawBg(bg, t, BGV, T) : false;
       bg.strokeStyle = 'rgba(' + T.topo + ',.13)'; bg.lineWidth = 2;
       var dy = (t * 15) % 1920;
-      for (var c = 0; c < centers.length; c++) for (var pass = 0; pass < 2; pass++) {
+      for (var c = 0; c < (gen ? 0 : centers.length); c++) for (var pass = 0; pass < 2; pass++) {
         var cx = centers[c][0], cy = centers[c][1] - dy + pass * 1920, ph = centers[c][2];
         for (var k = 1; k <= 14; k++) {
           bg.beginPath();
@@ -165,16 +176,35 @@
     // Склейки: число (переход cfg.trans || 'whip') или [время, переход]. Переходы: whip (рывок+размытие+вспышка), glitch (скачки,
     // цветное расслоение, полосы), zoom (пролёт сквозь), burn (засвет плёнки), iris (диафрагма), shutter (шторки), jump (жёсткая склейка с наездом).
     // Всё зависит только от времени — кадры повторяемы.
-    var CUTS = (cfg.cuts || []).map(function (c) { return typeof c === 'number' ? [c, cfg.trans || 'whip'] : c; }), PUN = cfg.punches || [];
+    var TDEF = cfg.trans == null ? 'whip' : cfg.trans;
+    var CUTS = (cfg.cuts || []).map(function (c) {
+      var tt = typeof c === 'number' ? TDEF : c[1], tv = 0;
+      if (typeof tt === 'number' && ST) { tv = ST.trans[tt].v; tt = ST.trans[tt].type; }
+      return [typeof c === 'number' ? c : c[0], tt, tv];
+    }), PUN = cfg.punches || [];
     var trEl = $('tr'), IRIS = cfg.irisAt || [540, 960];
     function hash(n) { return ((n * 2654435761) >>> 0) / 4294967296; }
     function drawCam(t, tr) {
       var x = 0, y = 0, sc = 1, bl = 0, fl = 0, kick = 0, extra = '', clip = 'none', trHTML = '', trOp = 0, br = 1;
       for (var i = 0; i < CUTS.length; i++) {
-        var dt = t - CUTS[i][0], ty = CUTS[i][1], fr = Math.floor(tr * 30);
+        var dt = t - CUTS[i][0], ty = CUTS[i][1], tv = CUTS[i][2], fr = Math.floor(tr * 30), sg = tv % 2 ? -1 : 1;
         if (ty === 'whip') {
-          if (dt > -WH && dt < 0) { var a = ease((dt + WH) / WH); x = -a * WD; bl = a * WB; }
-          if (dt >= 0 && dt < WH) { var b = 1 - ease(dt / WH); x = b * WD; bl = b * WB; fl = Math.max(fl, b); }
+          var vert = tv >= 3;
+          if (dt > -WH && dt < 0) { var a = ease((dt + WH) / WH); if (vert) y = -a * WD * sg; else x = -a * WD * sg; bl = a * WB; }
+          if (dt >= 0 && dt < WH) { var b = 1 - ease(dt / WH); if (vert) y = b * WD * sg; else x = b * WD * sg; bl = b * WB; fl = Math.max(fl, b); }
+        } else if (ty === 'push' && Math.abs(dt) < 0.2) {
+          var pu = dt < 0 ? -ease((dt + 0.2) / 0.2) : 1 - ease(dt / 0.2), axis = tv % 4;
+          if (axis === 0) x = pu * 1080; else if (axis === 1) x = -pu * 1080; else if (axis === 2) y = pu * 1920; else y = -pu * 1920;
+          bl = (1 - Math.abs(dt) / 0.2) * 10;
+        } else if (ty === 'spin' && Math.abs(dt) < 0.22) {
+          var sp = 1 - Math.abs(dt) / 0.22; extra = ''; sc = 1 + 0.3 * sp; bl = 14 * sp; fl = Math.max(fl, sp * 0.5);
+          $('fxi').style.rotate = ((dt < 0 ? 1 : -1) * sg * 28 * sp).toFixed(2) + 'deg';
+        } else if (ty === 'split' && Math.abs(dt) < 0.28) {
+          var cv = dt < 0 ? ease((dt + 0.28) / 0.28) : 1 - ease(dt / 0.28), hz = tv % 2 === 0;
+          var A = hz ? 'left:0;top:0;bottom:0;width:' + (540 * cv) + 'px' : 'left:0;right:0;top:0;height:' + (960 * cv) + 'px';
+          var Bp = hz ? 'right:0;top:0;bottom:0;width:' + (540 * cv) + 'px' : 'left:0;right:0;bottom:0;height:' + (960 * cv) + 'px';
+          var fillS = 'background:linear-gradient(' + (hz ? 90 : 180) + 'deg,rgb(' + T.deep + '),rgb(' + T.mid + '));box-shadow:0 0 40px ' + T.acc;
+          trHTML = '<div style="position:absolute;' + A + ';' + fillS + '"></div><div style="position:absolute;' + Bp + ';' + fillS + '"></div>'; trOp = 1;
         } else if (ty === 'glitch' && Math.abs(dt) < 0.14) {
           var k2 = 1 - Math.abs(dt) / 0.14;
           x = (hash(fr + i * 7) - 0.5) * 120 * k2; y = (hash(fr + 3) - 0.5) * 30 * k2;
@@ -209,6 +239,7 @@
       for (var j = 0; j < PUN.length; j++) { var d = t - PUN[j][0]; if (d >= 0 && d < 0.5) { var e = Math.exp(-d * 9); kick = Math.max(kick, PUN[j][1] * e); fl = Math.max(fl, PUN[j][1] * 4 * e); } }
       var bt = tr % BEAT, pulse = 1 + PULSE * Math.exp(-bt * 9) + kick;
       var dr = Math.sin(tr * 0.7) * 6;
+      if (!CUTS.some(function (c) { return c[1] === 'spin' && Math.abs(t - c[0]) < 0.22; })) $('fxi').style.rotate = '0deg';
       var simple = y === 0 && sc === 1;
       $('fxi').style.transform = simple ? 'translate(' + (x + dr).toFixed(1) + 'px,0) scale(' + pulse.toFixed(4) + ')' : 'translate(' + (x + dr).toFixed(1) + 'px,' + y.toFixed(1) + 'px) scale(' + (pulse * sc).toFixed(4) + ')';
       var f = (bl > 0.3 ? 'blur(' + bl.toFixed(1) + 'px)' : '') + (br !== 1 ? ' brightness(' + br.toFixed(2) + ') contrast(1.2)' : '') + extra;
@@ -225,6 +256,8 @@
       el: function (html, cls, parent) { var d = document.createElement('div'); d.className = cls || ''; d.innerHTML = html || ''; (parent || $('sc')).appendChild(d); return d; },
       img: function (src, cls) { var i = document.createElement('img'); i.src = src; i.className = cls || ''; i.style.position = 'absolute'; $('sc').appendChild(i); return i; },
       plate: function (html, rect, fs) { var d = K.el('<div class="in">' + html + '</div><div class="sh"></div><i class="c1"></i><i class="c2"></i>', 'gl3'); K.box(d, rect); if (fs) d.style.fontSize = fs + 'px'; return d; },
+      // Плашка-крючок по выбранному расположению (cfg.look.layout): выравнивание, ширина, наклон.
+      top: function (html, y, h, fs) { var r = LAY ? ST.topRect(LAY, y, h) : [70, y, 940, h], d = K.plate(html, r, fs); if (LAY) d.dataset.tilt = LAY.tilt; return d; },
       box: function (el, r) { el.style.left = r[0] + 'px'; el.style.top = r[1] + 'px'; el.style.width = r[2] + 'px'; el.style.height = r[3] + 'px'; },
       // Вход/выход с пружиной, размытием и наклоном. from: 'r','l','b','t','z' (из глубины). out — время ухода (необязательно).
       slam: function (el, t, at, from, out, outTo) {
@@ -233,7 +266,7 @@
         el.style.visibility = 'visible'; el.style.opacity = 1 - q;
         var D = { r: [1100, 0], l: [-1100, 0], b: [0, 900], t: [0, -900], z: [0, 0] }[from || 'r'], O = { r: [1100, 0], l: [-1100, 0], b: [0, 900], t: [0, -900], z: [0, 0] }[outTo || 'l'];
         var tx = D[0] * (1 - e) + O[0] * q, ty = D[1] * (1 - e) + O[1] * q, sc = from === 'z' ? 0.6 + 0.4 * e : 1;
-        el.style.transform = 'translate(' + tx.toFixed(1) + 'px,' + ty.toFixed(1) + 'px) rotate(' + ((1 - ease(p)) * -4).toFixed(2) + 'deg) scale(' + sc.toFixed(3) + ')';
+        el.style.transform = 'translate(' + tx.toFixed(1) + 'px,' + ty.toFixed(1) + 'px) rotate(' + ((1 - ease(p)) * -4 + (+el.dataset.tilt || 0)).toFixed(2) + 'deg) scale(' + sc.toFixed(3) + ')';
         var bl = (1 - ease(p)) * 10 + q * 12; el.style.filter = bl > 0.3 ? 'blur(' + bl.toFixed(1) + 'px)' : 'none';
         var sh = el.querySelector(':scope > .sh'); if (sh) sh.style.left = (-300 + ease((p - 0.6) / 1.4) * 1500) + 'px';
         return ease(p);

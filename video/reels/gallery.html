@@ -1,0 +1,27 @@
+<!doctype html>
+<!-- Галерея библиотеки стилей (engine/style.js): ?n=0..49 — вариант №n во всех категориях (схема, градиент, плашка, шрифт, фон, расположение);
+     ?tr=1 — проба 50 переходов подряд (по 0,5 с). -->
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="engine/kit.css"><style>.top{font-size:76px}.lb{font-size:60px}</style></head><body>
+<script src="work/wear/vdata.js"></script>
+<script src="engine/style.js"></script>
+<script src="engine/kit.js"></script>
+<script>
+var q = {}; location.search.replace(/[?&](\w+)=([^&]+)/g, function (_, k, v) { q[k] = +v; });
+var n = q.n || 0, TRM = !!q.tr, V = window.V, E = {};
+KIT.run({
+  base: 'work/wear/', look: { pal: n, grad: n, plate: n, font: n, bg: n, layout: n }, pulse: 0,
+  cuts: TRM ? Array.apply(null, Array(50)).map(function (_, i) { return [0.5 + i * 0.5, i]; }) : [], wm: { pos: [[70, 446], [620, 446]] },
+  init: function (K) {
+    E.top = K.top('', 210, 220); E.top.classList.add('top');
+    E.gun = K.gun3d(K.B + V.items[0].img, [130, 700, 820, 420], 16, 3);
+    E.lb = K.plate('', [70, 1180, 810, 200]); E.lb.classList.add('lb');
+  },
+  scene: function (t, K) {
+    var i = TRM ? Math.min(49, Math.floor(t / 0.5)) : n;
+    E.top.querySelector('.in').innerHTML = TRM ? 'Переход №' + (i + 1) + '<br><span class="g">' + STYLE.trans[i].type + ' · ' + (STYLE.trans[i].v + 1) + '</span>' : 'Вариант <span class="g">№' + (n + 1) + '</span><br>Цена скина';
+    E.lb.querySelector('.in').innerHTML = 'Asiimov <span class="g">' + K.usd(V.items[0].cents) + '</span>';
+    K.slam(E.top, t, 0.02, 'z'); K.slam(E.lb, t, 0.05, 'b');
+    E.gun.pose(K.tr, { rz: -8, ry: Math.sin(K.tr * 0.9 + n) * 30, rx: 10 });
+  }
+});
+</script></body></html>

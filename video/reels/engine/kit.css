@@ -60,3 +60,4 @@ body{font-family:'Inter Display','Inter',sans-serif;color:#fff;position:relative
 .ft-semi .gl3,.ft-semi .pop{font-weight:700;letter-spacing:-.5px}
 .ft-tab .gl3{font-variant-numeric:tabular-nums}
 .pl-outline .g,.pl-term .g,.ft-mono .g{color:var(--acc)}
+.pl-gen .g{color:var(--acc);text-shadow:0 0 24px var(--acc)}

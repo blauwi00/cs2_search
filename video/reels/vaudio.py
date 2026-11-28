@@ -61,6 +61,9 @@ for c in C['cuts']:
     elif ty == 'shutter':
         for k in range(6): add(c - 0.3 + k * 0.03, click(3000 - k * 200), 0.35)
     elif ty == 'jump': add(c, boom(), 0.75)
+    elif ty == 'push': add(c - 0.2, whoosh(0.25), 0.5); add(c, click(1800), 0.4)
+    elif ty == 'spin': add(c - 0.25, whoosh(0.3), 0.55); add(c, impact(), 0.35)
+    elif ty == 'split': add(c - 0.28, click(2600), 0.35); add(c, boom(), 0.4)
 for w in C['wordClicks']: add(w, click(1800), 0.35)          # смена слова без склейки
 for k, c in enumerate(C['cardClicks']): add(c, click(2600 + k * 120), 0.5)   # карточки
 for c in C['taps']: add(c, click(3200), 0.45)                # касания в приложении

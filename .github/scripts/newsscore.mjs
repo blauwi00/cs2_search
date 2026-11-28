@@ -57,7 +57,7 @@ export function scoreNews(item) {
   } else if (item.source === 'esports') {
     add(10, 'киберспорт');
     if (/stickers?|capsules?/i.test(text)) add(35, 'наклейки или капсулы турнира');
-    else if (/\bmajor\b/i.test(text)) add(25, 'мажор');
+    else if (/\b(major|singapore)\b/i.test(text)) add(30, 'мажор');
   }
   return { imp: Math.max(0, Math.min(100, Math.round(imp))), why: why.slice(0, 6) };
 }

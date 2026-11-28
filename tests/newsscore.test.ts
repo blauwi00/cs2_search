@@ -29,4 +29,5 @@ test('датамайн: предметы и выпадение — высоко,
   assert.ok(scoreNews({ source: 'reddit', title: 'My setup', score: 2500, comments: 300 }).imp < IMP_MIN_EXTRA, 'про железо — не публикуем');
   assert.ok(scoreNews({ source: 'esports', title: 'Major stickers capsule revealed' }).imp >= IMP_MIN_EXTRA);
   assert.ok(scoreNews({ source: 'esports', title: 'Major final preview' }).imp < IMP_TOP);
+  assert.ok(scoreNews({ source: 'esports', title: 'Vitality beat NAVI to reach Singapore Major playoffs' }).imp >= IMP_MIN_EXTRA); // новости мейджора проходят порог канала
 });

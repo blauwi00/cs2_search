@@ -8,7 +8,7 @@ export const REDDIT_MIN_SCORE = 2000;
 export const REDDIT_MIN_COMMENTS = 200;
 // Слухи, утечки, торговые объявления и раздачи — не публикуем.
 export const BAD_TITLE = /leak|rumou?r|giveaway|wtb\b|wts\b|\btrad(e|ing)\b|\[h\]|\[w\]|\bselling\b|\bbuying\b|scam|unconfirmed|\bgiving away\b/i;
-export const ESPORTS_TITLE = /\b(major|champions|grand final|iem|blast|pgl|esl pro league|cologne|austin|katowice|stickers?|capsules?)\b/i;
+export const ESPORTS_TITLE = /\b(major|champions|grand final|iem|blast|pgl|esl pro league|cologne|austin|katowice|singapore|stickers?|capsules?)\b/i;
 export const DATAMINE_FILES = /(items_game|csgo_english|loot_lists?|collections?|stickers?|cases?|operation|econ)/i;
 
 const scoreOf = (it) => { const r = scoreNews(it); return { imp: r.imp, why: r.why.join('; ') }; };

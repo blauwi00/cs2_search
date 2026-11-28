@@ -1,0 +1,78 @@
+<!doctype html>
+<!-- Ролик «Как найти слона?» (свой каркас — «переводчик»): сленг печатается в поле, буквы «осыпаются» в название из Steam, рядом цена.
+     Словарь — настоящий (src/core/ruslang.ts). Данные work/slang (vfetch.py --names, vdata.ts --out), запись slang1. Монтаж — engine/kit.js. -->
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="engine/kit.css">
+<style>
+.top{font-size:80px}
+#IN{justify-content:flex-start!important;align-items:flex-start!important;padding:30px 40px 0;font-size:64px}
+#IN .in{width:100%;text-align:left}
+#IN .lb{position:absolute;right:30px;top:14px;font-size:30px;letter-spacing:1px;opacity:.6;font-weight:700}
+#ARW{position:absolute;left:510px;top:744px;width:60px;height:40px}
+#RES{font-size:42px}#RES .nm{letter-spacing:-1px}#RES .pr{font-size:72px;margin-top:6px}
+.dict{font-size:56px}
+.cta{font-size:64px}.cta2{font-size:50px}#NOTE{font-size:42px;font-weight:700}
+</style></head><body>
+<script src="work/slang/vdata.js"></script>
+<script src="engine/kit.js"></script>
+<script>
+var V = window.V, byName = {}; V.items.forEach(function (x) { byName[x.name] = x; });
+// Раунды: что пишет человек → что находит бот (ruslang.ts: слон→awp, азимов→asiimov, калаш→ak 47, вулкан→vulcan, тычки→shadow daggers, градиент→fade, фт/фн).
+var ROUNDS = [[1.6, 'слон азимов фт', 'AWP | Asiimov (Field-Tested)'], [4.6, 'калаш вулкан фт', 'AK-47 | Vulcan (Field-Tested)'], [6.8, 'тычки градиент фн', '★ Shadow Daggers | Fade (Factory New)']];
+ROUNDS.forEach(function (r) { if (!byName[r[2]]) throw new Error('нет цены Steam: ' + r[2]); });
+var DICT = [['муха', 'SSG 08'], ['дигл', 'Desert Eagle'], ['тычки', 'Shadow Daggers'], ['авик', 'AWP'], ['эмка', 'M4A1-S'], ['фт', 'Field-Tested']];
+var E = {};
+function roundAt(t) { var r = -1; for (var i = 0; i < ROUNDS.length; i++) if (t >= ROUNDS[i][0]) r = i; return r; }
+KIT.run({
+  base: 'work/slang/', dur: 29.3,
+  holds: [[4.3, 1.6], [6.7, 1.0], [8.95, 1.0], [16.85, 1.5], [19.55, 2.5]],
+  cuts: [1.6, 9.0, 14.85, 17.85],
+  punches: ROUNDS.map(function (r) { return [r[0] + 1.25, 0.05]; }),
+  mb: [[1.7, 'c', 446, 0, 1]],
+  segs: [{ t0: 9.0, t1: 14.85, clip: 'slang1', c0: 1.44, n: 320, rect: [150, 600, 680, 840], tilt: [14, 0], k: [[0, 540, 0, 1.0], [5.85, 540, 0, 1.0]] }],
+  pops: [{ at: 9.6, box: [12, 64, 366, 46.7], text: 'Найти скин', size: 110, to: [475, 1000] },
+         { at: 14.53, box: [13, 125.7, 364, 54], text: 'AWP | Asiimov (FT)', size: 76, to: [475, 1000] }],
+  init: function (K) {
+    E.halo = K.el('', ''); E.halo.style.cssText = 'position:absolute;left:-60px;top:820px;width:1200px;height:700px;border-radius:50%;filter:blur(90px);opacity:.7';
+    E.guns = ROUNDS.map(function (r) { return K.gun3d(K.B + byName[r[2]].img, [140, 975, 800, 330], 20, 3.0); });
+    E.tops = [[0.1, 8.9, 'Как найти <span class="g">«слона»</span><br>в Steam?'], [9.1, 14.75, 'Пиши <span class="g">как говоришь</span>'],
+      [14.95, 17.75, 'Бот понимает <span class="g">сленг</span>'], [17.95, 21.65, 'Найди скин сленгом —<br><span class="g">@cenolow_bot</span>']]
+      .map(function (x) { var p = K.plate(x[2], [70, 210, 940, 220]); p.classList.add('top'); return { el: p, a: x[0], b: x[1] }; });
+    E.IN = K.plate('', [70, 600, 940, 140]); E.IN.id = 'IN'; K.el('ПОИСК', 'lb', E.IN);
+    E.ARW = K.el('<svg viewBox="0 0 60 40"><path d="M30 38 L8 10 H22 V2 H38 V10 H52 Z" fill="#FFD23F"/></svg>', ''); E.ARW.id = 'ARW';
+    E.RES = K.plate('<div class="nm"></div><div class="pr g"></div>', [70, 790, 940, 170]); E.RES.id = 'RES';
+    E.dict = DICT.map(function (d, i) { var p = K.plate(d[0] + ' → <span class="g">' + d[1] + '</span>', [70, 600 + i * 115, 810, 100]); p.classList.add('dict'); return p; });
+    E.c1 = K.plate('Ничего не покупает сам ·<br>пароль не нужен', [70, 640, 810, 220]); E.c1.classList.add('cta2');
+    E.NOTE = K.plate('Цены Steam на ' + V.date + ' · пример', [70, 900, 810, 110]); E.NOTE.id = 'NOTE';
+  },
+  scene: function (t, K) {
+    E.tops.forEach(function (p) { K.slam(p.el, t, p.a, 'z', p.b, 'l'); });
+    var ri = roundAt(t), trans = t >= 1.6 && t < 9.0;
+    // Переводчик: поле ввода → стрелка → результат; пушка текущего раунда объёмная, крутится.
+    [E.IN, E.RES].forEach(function (el, k) { K.slam(el, t, 1.6 + k * 0.1, k ? 'r' : 'l', 8.85, 'l'); });
+    E.ARW.style.opacity = trans ? 1 : 0;
+    if (ri >= 0 && trans) {
+      var r = ROUNDS[ri], st = r[0] + 0.3, cps = ri === 0 ? 11 : 18;
+      var done = K.type(E.IN.querySelector('.in'), r[1], t, st, cps), tEnd = st + r[1].length / cps;
+      var nm = E.RES.querySelector('.nm'), pr = E.RES.querySelector('.pr');
+      if (t < tEnd + 0.1) { nm.textContent = ''; pr.textContent = ''; }
+      else {
+        K.scramble(nm, r[1], r[2], t, tEnd + 0.1, 0.6);
+        var cents = byName[r[2]].cents, rl = K.roll(0, cents, t, tEnd + 0.5, 0.4);
+        pr.textContent = t >= tEnd + 0.5 ? K.usd(Math.round(rl.v)) : '';
+      }
+      E.ARW.style.transform = 'translateY(' + (Math.sin(K.tr * 6) * 4).toFixed(1) + 'px)';
+    }
+    E.guns.forEach(function (g, i) {
+      var r0 = ROUNDS[i][0], on = trans && ri === i, p = K.ease((t - r0) / 0.35);
+      g.pose(K.tr, { rz: -8, ry: Math.sin(K.tr * 0.8) * 30, rx: 10, s: 0.7 + 0.3 * K.back((t - r0) / 0.5), op: on ? p : 0 });
+    });
+    var c = K.vivid(ri >= 0 ? byName[ROUNDS[ri][2]].tint : null);
+    E.halo.style.background = 'radial-gradient(' + K.rgba(c, .75) + ',' + K.rgba(c, .2) + ' 45%,transparent 70%)'; E.halo.style.opacity = trans ? 0.7 : 0;
+
+    // Стена словаря: пары выбиваются по очереди.
+    E.dict.forEach(function (p, i) { K.slam(p, t, 15.0 + i * 0.25, i % 2 ? 'r' : 'l', 17.7, i % 2 ? 'r' : 'l'); });
+    // Призыв.
+    K.slam(E.c1, t, 18.15, 'r'); K.slam(E.NOTE, t, 18.55, 'b');
+  }
+});
+</script></body></html>

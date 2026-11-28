@@ -1,0 +1,78 @@
+<!doctype html>
+<!-- Ролик «Не карауль Steam» (свой каркас — «шахта лифта»): шкала цены, «кабина» со скином сейчас, линия цели −10%,
+     настоящая запись бота (Следить → цель → Сохранить → «Слежу: осталось −10%»), уведомление по шаблону бота (без выдуманной цены).
+     Данные work/watch (цена Steam на дату), запись watch1 (WATCH_T = цель). Монтаж — engine/kit.js. -->
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="engine/kit.css">
+<style>
+.top{font-size:80px}
+.lbl{font-size:40px}
+#ARW{font-size:46px}
+#CAB img{width:230px;height:100px;object-fit:contain}
+#NT{justify-content:flex-start!important;align-items:flex-start!important;padding:22px 34px;text-align:left;font-size:40px}
+#NT .h{display:flex;align-items:center;gap:14px;font-size:44px;color:#FFD23F}#NT .h svg{width:46px;height:46px}
+#NT .n{margin-top:10px}#NT .b{margin-top:12px;display:inline-block;padding:8px 22px;border-radius:14px;border:2px solid rgba(var(--edge),.5);font-size:32px;font-weight:800}
+.cap{font-size:56px}.cap2{font-size:50px}#LB,#NOTE{font-size:40px;font-weight:700}
+</style></head><body>
+<script src="work/watch/vdata.js"></script>
+<script src="engine/kit.js"></script>
+<script>
+var V = window.V, it = V.items[0], X = it.cents, T = Math.floor(X * 0.9), PCT = Math.round((1 - T / X) * 100);
+var LO = Math.floor(T / 100 / 2) * 2 - 2, HI = Math.ceil(X / 100 / 2) * 2 + 2;   // шкала в $, с запасом
+var yOf = function (c) { return 650 + (HI - c / 100) / (HI - LO) * 600; };
+var TGT = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="none" stroke="#FFD23F" stroke-width="2.4"/><circle cx="12" cy="12" r="5.5" fill="none" stroke="#FFD23F" stroke-width="2.4"/><circle cx="12" cy="12" r="1.8" fill="#FFD23F"/></svg>';
+var E = {};
+KIT.run({
+  base: 'work/watch/', dur: 29.8,
+  holds: [[3.6, 1.5], [15.0, 1.5], [17.3, 1.5], [21.3, 2.5]],
+  cuts: [2.0, 4.5, 15.3, 19.8],
+  punches: [[3.2, 0.05], [15.5, 0.08]],
+  mb: [[2.1, 'c', 446, 0, 1]],
+  // Запись: следить → цель → сохранить (A), затем сразу список «Слежу» с целью −10% (B — тот же клип, после обновления списка).
+  segs: [{ t0: 4.5, t1: 12.0, clip: 'watch1', c0: 9.94, n: 682, rect: [150, 600, 680, 840], tilt: [14, 0], k: [[0, 540, 1700, 1.0], [7.5, 540, 1700, 1.0]] },
+         { t0: 12.0, t1: 15.3, clip: 'watch1', c0: 19.4, n: 682, rect: [150, 600, 680, 840], tilt: [0, 0], k: [[0, 540, 0, 1.0], [3.3, 540, 0, 1.0]] }],
+  pops: [{ at: 5.6, box: [14, 666.8, 362, 52], text: 'Следить за ценой', size: 80, to: [475, 1000] },
+         { at: 11.05, box: [14, 650.5, 176, 68.8], text: 'Сохранить цель', size: 90, to: [475, 1000] }],
+  init: function (K) {
+    E.tops = [[0.1, 1.95, 'Ждёшь, когда скин<br><span class="g">подешевеет</span>?'], [2.1, 4.45, 'Не карауль <span class="g">Steam</span>'],
+      [4.6, 15.2, 'Поставь <span class="g">цель</span> в боте'], [19.9, 22.8, 'Поставь цель в<br><span class="g">@cenolow_bot</span>']]
+      .map(function (x) { var p = K.plate(x[2], [70, 210, 940, 220]); p.classList.add('top'); return { el: p, a: x[0], b: x[1] }; });
+    E.halo = K.el('', ''); E.halo.style.cssText = 'position:absolute;left:-60px;top:620px;width:1200px;height:700px;border-radius:50%;filter:blur(90px);opacity:.6;background:radial-gradient(' + K.rgba(K.vivid(it.tint), .8) + ',' + K.rgba(K.vivid(it.tint), .2) + ' 45%,transparent 70%)';
+    E.gun = K.gun3d(K.B + it.img, [130, 700, 820, 400], 20, 3.2);
+    E.SH = K.plate('', [390, 600, 300, 690]);
+    E.lX = K.plate('сейчас <span class="g">' + K.usd(X) + '</span>', [70, 0, 300, 90]); E.lX.classList.add('lbl');
+    E.lT = K.plate('цель <span class="g">' + K.usd(T) + '</span>', [70, 0, 300, 90]); E.lT.classList.add('lbl');
+    E.ARW = K.plate('−' + PCT + '%', [705, 0, 175, 90]); E.ARW.id = 'ARW';
+    E.CAB = K.plate('<img src="' + K.B + it.img + '">', [405, 0, 270, 120]); E.CAB.id = 'CAB';
+    E.NT = K.plate('<div class="h">' + TGT + 'ЦЕЛЕВАЯ ЦЕНА ДОСТИГНУТА</div><div class="n">' + it.name + '</div><div class="b">Открыть Steam Market</div>', [70, 205, 940, 230]); E.NT.id = 'NT';
+    E.cap = K.plate('Когда цена дойдёт —<br><span class="g">бот напишет сам</span>', [70, 1050, 810, 170]); E.cap.classList.add('cap');
+    E.LB = K.plate('так придёт в Telegram · пример', [70, 1240, 810, 90]); E.LB.id = 'LB';
+    E.c1 = K.plate('Ничего не покупает сам ·<br>пароль не нужен', [70, 640, 810, 220]); E.c1.classList.add('cap2');
+    E.NOTE = K.plate('Цены Steam на ' + V.date + ' · пример', [70, 900, 810, 110]); E.NOTE.id = 'NOTE';
+  },
+  scene: function (t, K) {
+    E.tops.forEach(function (p) { K.slam(p.el, t, p.a, 'z', p.b, 'l'); });
+    // Пушка: крупно в крючке, потом в сцене уведомления.
+    var gOn = t < 2.0 || (t >= 15.3 && t < 19.8);
+    E.gun.pose(K.tr, { rz: -8, ry: Math.sin(K.tr * 0.8) * 30, rx: 10, s: t >= 15.3 ? 0.8 : 1, ty: t >= 15.3 ? -60 : 0, op: gOn ? 1 : 0 });
+    E.halo.style.opacity = gOn ? 0.6 : 0;
+    // Шахта: шкала цены, «сейчас», линия цели съезжает на −10%, кабина со скином.
+    var sh = t >= 2.0 && t < 4.5;
+    K.slam(E.SH, t, 2.0, 'b', 4.4, 'b');
+    var yX = yOf(X), yT = yX + (yOf(T) - yX) * K.back((t - 2.6) / 0.6);
+    E.lX.style.top = (yX - 45) + 'px'; E.lT.style.top = (yT - 45) + 'px'; E.ARW.style.top = ((yX + yT) / 2 - 45) + 'px'; E.CAB.style.top = (yX - 60) + 'px';
+    K.slam(E.lX, t, 2.2, 'l', 4.4, 'l'); K.slam(E.CAB, t, 2.3, 'z', 4.4, 'b'); K.slam(E.lT, t, 2.8, 'l', 4.4, 'l'); K.slam(E.ARW, t, 3.1, 'r', 4.4, 'r');
+    if (sh) {
+      var g = K.pc; g.save();
+      for (var v = LO; v <= HI; v += 2) { var y = yOf(v * 100); g.strokeStyle = 'rgba(255,255,255,.22)'; g.lineWidth = 2; g.beginPath(); g.moveTo(410, y); g.lineTo(450, y); g.moveTo(630, y); g.lineTo(670, y); g.stroke(); }
+      g.strokeStyle = '#FFD23F'; g.lineWidth = 6; g.shadowColor = 'rgba(255,210,63,.8)'; g.shadowBlur = 16; g.beginPath(); g.moveTo(380, yX); g.lineTo(700, yX); g.stroke();
+      g.setLineDash([18, 12]); g.strokeStyle = '#FF6B5B'; g.shadowColor = 'rgba(255,107,91,.7)'; g.beginPath(); g.moveTo(380, yT); g.lineTo(700, yT); g.stroke();
+      g.restore();
+    }
+    // Уведомление по шаблону бота; кабина «опускается» к цели — пушка плавно уходит вниз.
+    K.slam(E.NT, t, 15.4, 't', 19.7, 't');
+    K.slam(E.cap, t, 16.0, 'r', 19.7, 'l'); K.slam(E.LB, t, 16.4, 'b', 19.7, 'b');
+    // Призыв.
+    K.slam(E.c1, t, 20.1, 'r'); K.slam(E.NOTE, t, 20.5, 'b');
+  }
+});
+</script></body></html>

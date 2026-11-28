@@ -1,0 +1,85 @@
+<!doctype html>
+<!-- Ролик «Сколько стоит счётчик убийств?» (свой каркас — «весы»): обычный скин и StatTrak™ на чашах стеклянного коромысла,
+     коромысло кренится по отношению цен, в центре выбивается «×R». Данные work/stattrak (цены Steam, самое дешёвое объявление), запись st1. -->
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="engine/kit.css">
+<style>
+.top{font-size:80px}
+.lab{font-size:50px}.lab.st{color:#FF9A3C}
+.prc{font-size:84px;letter-spacing:-3px}
+#X{font-size:120px;letter-spacing:-4px}
+#TAB{font-size:64px}#TAB .row{display:flex;gap:22px;align-items:baseline;justify-content:center;margin:14px 0}
+.cta{font-size:62px}#NOTE{font-size:42px;font-weight:700}
+</style></head><body>
+<script src="work/stattrak/vdata.js"></script>
+<script src="engine/kit.js"></script>
+<script>
+var V = window.V, by = {}; V.items.forEach(function (x) { by[x.name] = x; });
+var PAIRS = [['AK-47 | Redline (Field-Tested)', 'Redline'], ['Desert Eagle | Printstream (Field-Tested)', 'Printstream'], ['AWP | Asiimov (Field-Tested)', 'Asiimov']].map(function (p) {
+  var a = by[p[0]], b = by['StatTrak™ ' + p[0]]; if (!a || !b) throw new Error('нет цены Steam: ' + p[0]);
+  return { short: p[1], a: a, b: b, r: Math.floor(b.cents / a.cents * 10) / 10, d: b.cents - a.cents };
+});
+var ROUNDS = [[2.0, 0], [6.0, 1]], E = {}, PIV = [475, 760];
+function rnd(t) { var r = -1; for (var i = 0; i < ROUNDS.length; i++) if (t >= ROUNDS[i][0]) r = i; return r; }
+var fr = function (x) { return '×' + x.toFixed(1).replace('.', ','); };
+KIT.run({
+  base: 'work/stattrak/', dur: 30,
+  holds: [[4.6, 2.0], [8.3, 1.2], [10.8, 1.5], [15.8, 1.8], [19.5, 2.5]],
+  cuts: [2.0, 9.0, 14.0, 18.0],
+  punches: ROUNDS.map(function (r) { return [r[0] + 1.6, 0.08]; }),
+  mb: [[2.1, 'c', 446, 0, 1]],
+  segs: [{ t0: 9.0, t1: 14.0, clip: 'st1', c0: 2.71, n: 324, rect: [150, 600, 680, 840], tilt: [14, 0], k: [[0, 540, 0, 1.0], [5, 540, 0, 1.0]] }],
+  pops: [{ at: 13.4, box: [13, 180.7, 364, 57.4], text: 'StatTrak™ Redline', size: 84, to: [475, 1000] }],
+  init: function (K) {
+    E.tops = [[0.1, 8.9, 'Счётчик убийств —<br>сколько он <span class="g">стоит</span>?'], [9.1, 13.9, 'В поиске — <span class="g">две цены</span>'],
+      [14.1, 17.9, 'StatTrak™ —<br><span class="g">дороже в разы</span>'], [18.1, 21.0, 'Проверь свой скин —<br><span class="g">@cenolow_bot</span>']]
+      .map(function (x) { var p = K.plate(x[2], [70, 210, 940, 220]); p.classList.add('top'); return { el: p, a: x[0], b: x[1] }; });
+    E.halo = K.el('', ''); E.halo.style.cssText = 'position:absolute;left:-40px;top:700px;width:1100px;height:700px;border-radius:50%;filter:blur(90px);opacity:.6;background:radial-gradient(rgba(255,150,50,.8),rgba(255,120,20,.2) 45%,transparent 70%)';
+    E.guns = PAIRS.map(function (p) { return [K.gun3d(K.B + p.a.img, [70, 830, 380, 210], 16, 2.6), K.gun3d(K.B + p.b.img, [500, 830, 380, 210], 16, 2.6)]; });
+    E.lA = K.plate('обычный', [70, 600, 380, 100]); E.lA.classList.add('lab');
+    E.lB = K.plate('StatTrak™', [500, 600, 380, 100]); E.lB.classList.add('lab', 'st');
+    E.pA = K.plate('', [70, 1090, 380, 130]); E.pA.classList.add('prc');
+    E.pB = K.plate('', [500, 1090, 380, 130]); E.pB.classList.add('prc');
+    E.X = K.plate('', [240, 1250, 470, 170]); E.X.id = 'X';
+    E.TAB = K.plate(PAIRS.map(function (p) { return '<div class="row"><span>' + p.short + '</span><span class="g">' + fr(p.r) + '</span><span class="mut" style="font-size:44px">+' + K.usd(p.d) + '</span></div>'; }).join('') +
+      '<div class="mut" style="font-size:40px">цены Steam на ' + V.date + '</div>', [70, 640, 810, 560]); E.TAB.id = 'TAB';
+    E.c1 = K.plate('Обычный и StatTrak™ —<br>обе цены в боте', [70, 640, 810, 230]); E.c1.classList.add('cta');
+    E.NOTE = K.plate('Цены Steam на ' + V.date + ' · пример', [70, 910, 810, 110]); E.NOTE.id = 'NOTE';
+  },
+  scene: function (t, K) {
+    E.tops.forEach(function (p) { K.slam(p.el, t, p.a, 'z', p.b, 'l'); });
+    var ri = rnd(t), on = t >= 0.2 && t < 9.0, cur = ri < 0 ? 0 : ri, P = PAIRS[cur], r0 = ri < 0 ? 0.2 : ROUNDS[ri][0];
+    // Весы: коромысло кренится вправо по отношению цен (не больше 12°), с пружиной.
+    var tilt = ri < 0 ? 0 : Math.min(12, (P.r - 1) * 7) * K.back((t - (r0 + 0.9)) / 0.6), a = tilt * Math.PI / 180;
+    var g = K.pc;
+    if (on) {
+      g.save(); g.strokeStyle = '#FFD23F'; g.lineWidth = 10; g.lineCap = 'round'; g.shadowColor = 'rgba(255,190,60,.7)'; g.shadowBlur = 20;
+      var L = 215, lx = PIV[0] - L * Math.cos(a), ly = PIV[1] - L * Math.sin(a), rx = PIV[0] + L * Math.cos(a), ry = PIV[1] + L * Math.sin(a);
+      g.beginPath(); g.moveTo(lx, ly); g.lineTo(rx, ry); g.stroke();
+      g.lineWidth = 8; g.beginPath(); g.moveTo(PIV[0], PIV[1]); g.lineTo(PIV[0], 1240); g.stroke();
+      g.fillStyle = '#FFD23F'; g.beginPath(); g.arc(PIV[0], PIV[1], 16, 0, 7); g.fill();
+      g.lineWidth = 3; g.strokeStyle = 'rgba(255,210,63,.6)';
+      [[lx, ly], [rx, ry]].forEach(function (pt) { g.beginPath(); g.moveTo(pt[0], pt[1]); g.lineTo(pt[0] - 120, pt[1] + 110); g.moveTo(pt[0], pt[1]); g.lineTo(pt[0] + 120, pt[1] + 110); g.stroke(); });
+      g.restore();
+      E.dyL = ly - PIV[1]; E.dyR = ry - PIV[1];
+    }
+    E.guns.forEach(function (pair, i) {
+      [0, 1].forEach(function (k) {
+        var vis = on && i === cur, p = K.ease((t - r0) / 0.35);
+        pair[k].pose(K.tr, { rz: -8, ry: Math.sin(K.tr * 0.8 + k) * 28, rx: 10, ty: (k ? E.dyR : E.dyL) || 0, s: 0.75 + 0.25 * K.back((t - r0) / 0.5), op: vis ? p : 0 });
+      });
+    });
+    E.halo.style.opacity = on ? 0.6 : 0;
+    K.slam(E.lA, t, 0.3, 'l', 8.85, 'l'); K.slam(E.lB, t, 0.4, 'r', 8.85, 'r');
+    K.slam(E.pA, t, 2.0, 'b', 8.85, 'b'); K.slam(E.pB, t, 2.1, 'b', 8.85, 'b');
+    if (ri >= 0) {
+      var ra = K.roll(0, P.a.cents, t, r0 + 0.2, 0.6), rb = K.roll(0, P.b.cents, t, r0 + 0.3, 0.8);
+      E.pA.querySelector('.in').textContent = K.usd(Math.round(ra.v)); E.pB.querySelector('.in').innerHTML = '<span class="g">' + K.usd(Math.round(rb.v)) + '</span>';
+      E.X.querySelector('.in').innerHTML = '<span class="g">' + fr(P.r) + '</span> <span class="mut" style="font-size:50px">+' + K.usd(P.d) + '</span>';
+    }
+    K.slam(E.X, t, ri < 0 ? 99 : r0 + 1.4, 'z', ri === 0 ? 5.95 : 8.85, 'b');
+    if (ri === 1 && t < 7.4) E.X.style.visibility = 'hidden';
+    K.slam(E.TAB, t, 14.2, 'r', 17.9, 'l');
+    K.slam(E.c1, t, 18.3, 'r'); K.slam(E.NOTE, t, 18.7, 'b');
+  }
+});
+</script></body></html>

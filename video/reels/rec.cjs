@@ -158,8 +158,8 @@ const CLIPS = {
   },
   async wear2(a) {
     await a.p.click('.tab[data-t=market]'); await a.wait(1300);
-    await a.tap('#pq', { label: 'search' }); await a.type('калаш азимов фт', 120); await a.wait(1400);
-    await a.tap(await a.p.locator('[data-pick]', { hasText: 'Field-Tested' }).filter({ hasNotText: 'StatTrak' }).first().elementHandle(), { label: 'FT', after: 900 }); await a.wait(2000);
+    await a.tap('#pq', { label: 'search' }); await a.type(process.env.WEAR_Q || 'калаш азимов фт', 120); await a.wait(1400);
+    await a.tap(await a.p.locator('[data-pick]', { hasText: process.env.WEAR_PICK || 'Field-Tested' }).filter({ hasNotText: 'StatTrak' }).first().elementHandle(), { label: 'pick', after: 900 }); await a.wait(2000);
   },
   // Ролик «продашь ли» (VID_DIR=work/liq): окно предмета → «Подробнее» → «Как быстро продаётся».
   async liq1(a) { await liq(a, process.env.LIQ_Q1 || 'нож ночь', process.env.LIQ_P1 || 'Gut Knife'); },
@@ -179,6 +179,31 @@ const CLIPS = {
     await a.p.evaluate(() => document.querySelector('#tradebox').scrollIntoView({ block: 'center', behavior: 'smooth' })); await a.wait(1200);
     await a.tap('#tseg button[data-k=raffle]', { label: 'raffle', after: 1200 }); await a.wait(800);
     await a.tap('#tseg button[data-k=gift]', { label: 'gift', after: 1200 }); await a.wait(1200);
+  },
+  // Ролик «сленг» (VID_DIR=work/slang): поиск «слон азимов фт» → окно предмета.
+  async slang1(a) {
+    await a.p.click('.tab[data-t=market]'); await a.wait(1300);
+    await a.tap('#pq', { label: 'search' }); await a.type('слон азимов фт', 120); await a.wait(1800);
+    await a.tap(await a.p.locator('[data-pick]', { hasText: 'Asiimov (Field-Tested)' }).filter({ hasNotText: 'StatTrak' }).first().elementHandle(), { label: 'item', after: 900 }); await a.wait(2200);
+  },
+  // Ролик «StatTrak» (VID_DIR=work/stattrak): в поиске видны обычный и StatTrak™.
+  async st1(a) {
+    await a.p.click('.tab[data-t=market]'); await a.wait(1300);
+    await a.tap('#pq', { label: 'search' }); await a.type('ак редлайн фт', 120); await a.wait(2200);
+    await a.tap(await a.p.locator('[data-pick]', { hasText: 'StatTrak™ AK-47 | Redline (Field-Tested)' }).first().elementHandle(), { label: 'st', after: 900 }); await a.wait(2200);
+  },
+  // Ролик «цель» (VID_DIR=work/watch, WATCH_T=цель в $): следить → цель → сохранить → список «Слежу».
+  async watch1(a) {
+    await a.p.click('.tab[data-t=market]'); await a.wait(1300);
+    await a.tap('#pq', { label: 'search' }); await a.type('usp-s kill confirmed', 110); await a.wait(1600);
+    await a.tap(await a.p.locator('[data-pick]', { hasText: 'Kill Confirmed (Field-Tested)' }).filter({ hasNotText: 'StatTrak' }).first().elementHandle(), { label: 'item', after: 900 }); await a.wait(1600);
+    await (await a.p.waitForSelector('#i-add')).scrollIntoViewIfNeeded(); await a.wait(700);
+    await a.tap('#i-add', { label: 'watch', after: 1500 });
+    await (await a.p.waitForSelector('#tg')).scrollIntoViewIfNeeded(); await a.wait(700);
+    await a.tap('#tg', { label: 'tgin' }); await a.type(process.env.WATCH_T, 140); await a.wait(500);
+    await a.tap('#i-tg', { label: 'save', after: 1300 });
+    await a.wait(800); await a.p.evaluate(() => document.getElementById('sbg').click()); await a.wait(700); await a.p.evaluate(() => { if (document.querySelector('#sheet.on')) document.getElementById('sbg').click(); }); await a.wait(400);
+    await a.p.click('.tab[data-t=market]'); await a.wait(2400);
   },
   async buys(a) {
     await a.p.click('.tab[data-t=inv]'); await a.wait(1400);

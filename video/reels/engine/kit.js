@@ -194,6 +194,23 @@
           w.style.opacity = p.op == null ? 1 : p.op; w.style.filter = p.blur > 0.3 ? 'blur(' + p.blur.toFixed(1) + 'px)' : 'none';
         } };
       },
+      // Печать по буквам с мигающим курсором (cps — букв в секунду). Возвращает долю готовности 0..1.
+      type: function (el, text, t, t0, cps) {
+        var n = K.clamp(Math.floor((t - t0) * (cps || 12)), 0, text.length), cur = (Math.floor(K.tr * 2.2) % 2 === 0 || n < text.length) && t >= t0 ? '<span class="cur">|</span>' : '';
+        el.innerHTML = text.slice(0, n).replace(/</g, '&lt;') + cur; return text.length ? n / text.length : 1;
+      },
+      // «Перевод» строки: буквы по очереди мелькают случайными (кириллица+латиница) и встают в нужные. Случайность — от номера кадра.
+      scramble: function (el, from, to, t, t0, dur) {
+        var u = K.clamp((t - t0) / dur, 0, 1), L = Math.max(from.length, to.length), f = Math.floor(K.tr * 30), out = '';
+        var ABC = 'АБВГДЕЖЗИКЛМНОПРСТУФХЦЧШЭЮЯABCDEFGHKLMNPRSTUVWXYZ0123456789';
+        for (var i = 0; i < L; i++) {
+          var done = u * (L + 6) - i;
+          if (done >= 6) out += to.charAt(i);
+          else if (done > 0) { var h = ((f * 2654435761 + i * 40503) >>> 0) % ABC.length; out += to.charAt(i) === ' ' ? ' ' : ABC.charAt(h); }
+          else out += from.charAt(i);
+        }
+        el.textContent = out; return u;
+      },
       // Счётчик между a и b с вертикальным размытием, пока катится.
       roll: function (a, b, t, t0, dur) { var u = inout((t - t0) / dur); return { v: a + (b - a) * u, blur: u > 0 && u < 1 ? Math.sin(u * Math.PI) * 6 : 0 }; }
     };

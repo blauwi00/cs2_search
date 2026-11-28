@@ -1,6 +1,6 @@
 <!doctype html>
 <!-- Ролик «Износ» (свой каркас): огромный AK-47 | Asiimov на весь кадр, ползунок износа едет FN→BS, цена катится счётчиком.
-     Интрига из настоящих цен: потёртые WW и BS дороже FT. Данные work/wear (vfetch.py --names, vdata.ts --out), запись wear2. Монтаж — engine/kit.js. -->
+     Интрига из настоящих цен: самый потёртый (BS) дороже самого дешёвого износа. Данные work/wear (vfetch.py --names, vdata.ts --out), запись wear2. Монтаж — engine/kit.js. -->
 <html><head><meta charset="utf-8"><link rel="stylesheet" href="engine/kit.css">
 <style>
 #halo{position:absolute;left:-100px;top:520px;width:1280px;height:700px;border-radius:50%;filter:blur(90px);opacity:.7}
@@ -24,20 +24,22 @@
 var V = window.V, by = {}; V.items.forEach(function (x) { by[x.wear] = x; });
 var ORDER = ['FN', 'MW', 'FT', 'WW', 'BS'], NAME = { FN: 'Factory New', MW: 'Minimal Wear', FT: 'Field-Tested', WW: 'Well-Worn', BS: 'Battle-Scarred' };
 ORDER.forEach(function (w) { if (!by[w]) throw new Error('нет цены износа ' + w); });
-// Интрига держится только на настоящих ценах: если потёртые перестали быть дороже FT — стоп, не показывать ложь.
-if (!(by.WW.cents > by.FT.cents && by.BS.cents > by.FT.cents)) throw new Error('интрига пропала: WW/BS не дороже FT');
-var STEPS = [[1.92, 'FN'], [3.84, 'MW'], [5.76, 'FT'], [7.68, 'WW'], [9.60, 'BS'], [11.52, 'FT']];
+// Самый дешёвый износ берём из цен. Интрига держится только на правде: если BS — самый дешёвый, стоп, не показывать ложь.
+var LO = ORDER.slice().sort(function (a, b) { return by[a].cents - by[b].cents; })[0];
+if (LO === 'BS' || LO === 'FN') throw new Error('интрига пропала: потёртый BS не дороже самого дешёвого износа');
+var STEPS = [[1.92, 'FN'], [3.84, 'MW'], [5.76, 'FT'], [7.68, 'WW'], [9.60, 'BS'], [11.52, LO]];
 function wearAt(t) { var w = STEPS[0]; for (var i = 0; i < STEPS.length; i++) if (t >= STEPS[i][0]) w = STEPS[i]; return w; }
 function prevOf(i) { return i > 0 ? STEPS[i - 1][1] : 'FN'; }
 var E = {};
 KIT.run({
   base: 'work/wear/', dur: 30.0, holds: [[1.6, 1.4], [2.9, 0.8], [4.8, 1.0], [6.7, 1.0], [8.6, 1.2], [10.5, 1.0], [12.6, 2.4], [16.2, 1.2]],
   cuts: [1.92, 13.44, 15.36, 17.28],
-  punches: [[3.84, 0.03], [5.76, 0.03], [7.68, 0.09], [9.60, 0.05], [11.52, 0.04]],
+  // Удар сильнее, где цена неожиданно растёт при худшем износе.
+  punches: [1, 2, 3, 4].map(function (i) { return [STEPS[i][0], by[STEPS[i][1]].cents > by[STEPS[i - 1][1]].cents ? 0.09 : 0.03]; }).concat([[11.52, 0.04]]),
   mb: [[1.95, 'r', 486, 2, 1], [11.52, 'off'], [15.4, 'c', 486, 0, 1]],
-  segs: [{ t0: 13.44, t1: 15.36, clip: 'wear2', c0: 4.95, n: 299, rect: [150, 600, 680, 840], tilt: [14, 0],
+  segs: [{ t0: 13.44, t1: 15.36, clip: 'wear2', c0: 4.98, n: 300, rect: [150, 600, 680, 840], tilt: [14, 0],
     k: [[0, 540, 700, 1.0], [1.0, 540, 500, 1.0], [1.92, 540, 500, 1.0]] }],
-  pops: [{ at: 15.0, box: [13, 125.7, 364, 54], text: 'Field-Tested', size: 110, to: [475, 1020] }],
+  pops: [{ at: 15.0, box: [13, 125.7, 364, 54], text: NAME[LO], size: 110, to: [475, 1020] }],
   init: function (K) {
     E.halo = K.el('', ''); E.halo.id = 'halo';
     E.ak = {}; ['FN', 'FT', 'BS', 'MW', 'WW'].forEach(function (w) { E.ak[w] = K.gun3d(K.B + by[w].img, [80, 610, 780, 440], 20, 3.2); });
@@ -47,8 +49,8 @@ KIT.run({
     E.seg = {}; ORDER.forEach(function (w, i) { var d = K.el(w, 'seg', trk); d.style.left = (i * W) + 'px'; d.style.width = W + 'px'; E.seg[w] = d; });
     E.C = K.plate('', [70, 486, 450, 94]); E.C.id = 'C';
     E.H = K.plate('Хуже износ —<br><span class="g">дешевле?</span>', [70, 760, 810, 300]); E.H.id = 'H';
-    E.P2 = K.plate('<div class="wn mut">Дешевле всех — FT</div><div class="pr g">' + K.usd(by.FT.cents) + '</div>', [70, 220, 940, 250]); E.P2.id = 'P2';
-    E.A = K.plate('Battle-Scarred дороже<br>на <span class="g">' + K.usd(by.BS.cents - by.FT.cents) + '</span>, чем Field-Tested', [70, 1110, 810, 330]); E.A.id = 'A';
+    E.P2 = K.plate('<div class="wn mut">Дешевле всех — ' + LO + '</div><div class="pr g">' + K.usd(by[LO].cents) + '</div>', [70, 220, 940, 250]); E.P2.id = 'P2';
+    E.A = K.plate('Battle-Scarred дороже<br>на <span class="g">' + K.usd(by.BS.cents - by[LO].cents) + '</span>, чем ' + NAME[LO], [70, 1110, 810, 330]); E.A.id = 'A';
     E.c0 = K.plate('Цена сильно зависит<br>от <span class="g">износа</span>', [70, 220, 940, 220]); E.c0.style.fontSize = '76px';
     E.c1 = K.plate('Проверь износ<br><span class="g">перед покупкой</span>', [70, 640, 810, 260]); E.c1.classList.add('cta');
     E.c2 = K.plate('Бесплатно —<br><span class="g">@cenolow_bot</span>', [70, 940, 810, 260]); E.c2.classList.add('cta');
@@ -99,7 +101,7 @@ KIT.run({
       K.slam(E.C, t, chipAt, 'l', st[0] + 1.3, 'l');
     } else { E.C.style.visibility = 'hidden'; }
 
-    // Ответ: дешевле всех — FT; BS дороже.
+    // Ответ: дешевле всех — LO; BS дороже.
     K.slam(E.P2, t, 11.52, 'r', 13.35, 'l');
     K.slam(E.A, t, 11.62, 'b', 13.35, 'b');
     K.slam(E.N, t, 15.4, 'r', 17.3, 'l');

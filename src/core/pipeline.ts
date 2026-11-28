@@ -810,6 +810,7 @@ const refsDue = async (ctx: Ctx): Promise<boolean> => { const c = await loadRefs
 const announceDue = (ctx: Ctx) => warsawHour(ctx.now) >= 10 && warsawHour(ctx.now) < 21 && ANNOUNCEMENTS.some((x) => ctx.now >= x.after);
 
 /** Лимиты: не больше 3 новостей не от Valve за сутки и не больше 1 с Reddit; только днём по Варшаве; выключатель — meta extra_news_off=1. */
+// Новости HLTV и датамайна — один заголовок без сути (владелец 28.11: «0 инфы»): в канал не идут, пока не будет содержательного текста.
 export const EXTRA_DAY_LIMIT = 3;
 export const IMP_SKIP = 30, IMP_MIN_EXTRA = 40, IMP_TOP = 70; // те же пороги, что в .github/scripts/newsscore.mjs
 export const EXTRA_PREVIEWS = 3;
@@ -817,7 +818,7 @@ async function extraNewsStep(ctx: Ctx, chat: string, user: string | null, post: 
   const h = warsawHour(ctx.now);
   if (h < 9 || h >= 22) return false;
   if ((await getMeta(ctx.db, 'extra_news_off')) === '1') return false;
-  const n = await ctx.db.prepare(`SELECT * FROM news WHERE source != 'valve' AND posted_at IS NULL AND title_ru IS NOT NULL AND COALESCE(importance, 0) >= ? AND published_at >= ? ORDER BY importance DESC, published_at LIMIT 1`)
+  const n = await ctx.db.prepare(`SELECT * FROM news WHERE source NOT IN ('valve', 'esports', 'datamine') AND posted_at IS NULL AND title_ru IS NOT NULL AND COALESCE(importance, 0) >= ? AND published_at >= ? ORDER BY importance DESC, published_at LIMIT 1`)
     .bind(IMP_MIN_EXTRA, ctx.now - 2 * 86400).first<NewsItem & { posted_at: number | null }>();
   if (!n) return false;
   const today = await ctx.db.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(source = ?), 0) AS same FROM news WHERE source != 'valve' AND posted_at >= ?`)

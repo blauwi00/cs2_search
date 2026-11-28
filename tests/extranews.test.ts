@@ -54,7 +54,8 @@ test('публикация: первые 3 — владельцу в личку,
   ]);
   const toAdmin = () => sent.filter((s) => s.method === 'sendMessage' && s.body.chat_id === ADMIN && /Предпросмотр/.test(String(s.body.text)));
   const toChannel = () => sent.filter((s) => s.method === 'sendMessage' && s.body.chat_id === -1001234 && /Заголовок/.test(String(s.body.text)));
-  ins('aaa111', 'reddit', T0 - 7200); ins('bbb222', 'esports', T0 - 7100); ins('ccc333', 'datamine', T0 - 7000);
+  ins('aaa111', 'reddit', T0 - 7200); ins('bbb222', 'blog', T0 - 7100); ins('ccc333', 'blog', T0 - 7000);
+  ins('zzz999', 'esports', T0 - 6900); ins('yyy888', 'datamine', T0 - 6800); // заголовки HLTV и датамайна в канал не идут
   for (let i = 0; i < 4; i++) await runCycle(env, { now: T0 + i * 400, fetcher });
   assert.equal(toAdmin().length, 3, 'первые три — предпросмотр владельцу');
   assert.equal(toChannel().length, 0, 'в канал ещё ничего');
@@ -85,7 +86,7 @@ test('важность: сверх суточного лимита идёт то
   await D.batch([setMetaStmt(D, 'channel_id', '-1001234'), setMetaStmt(D, 'bot_username', 'cenolow_bot'), setMetaStmt(D, 'announce_done', JSON.stringify(['2026-11-chart'])), setMetaStmt(D, 'extra_preview_n', '3')]);
   const ins = (gid: string, src: string, imp: number, t: number) => d.db.exec(`INSERT INTO news (gid, title, url, snippet, published_at, title_ru, source, importance, why) VALUES ('${gid}', 'T', 'https://www.hltv.org/news/${gid.replace(/\D/g, '') || 1}/x', NULL, ${t}, 'Заголовок ${gid}', '${src}', ${imp}, 'тест')`);
   d.db.exec(`INSERT INTO news (gid, title, url, snippet, published_at, source, importance) VALUES ('900', 'Counter-Strike 2 Update', 'https://store.steampowered.com/news/app/730/view/900', NULL, ${T0 - 3600}, 'valve', 10)`);
-  for (const [i, imp] of [60, 60, 60, 60].entries()) ins(`e_10${i}`, 'esports', imp, T0 - 7000 + i);
+  for (const [i, imp] of [60, 60, 60, 60].entries()) ins(`e_10${i}`, 'blog', imp, T0 - 7000 + i);
   const sent: { method: string; body: Record<string, any> }[] = [];
   const { fetcher } = mockFetch([
     { match: (u) => u.startsWith('https://api.telegram.org/'), respond: (u, init) => { sent.push({ method: u.split('/').pop()!, body: JSON.parse(String(init?.body)) }); return json({ ok: true, result: { message_id: 9 } }); } },
@@ -95,7 +96,7 @@ test('важность: сверх суточного лимита идёт то
   const chat = () => sent.filter((s) => s.method === 'sendMessage' && s.body.chat_id === -1001234).map((s) => String(s.body.text));
   assert.ok(!chat().some((t) => /Update/.test(t)), 'багфиксы Valve (важность 10) не публикуются');
   assert.equal(chat().filter((t) => /Заголовок/.test(t)).length, 3, 'обычное — не больше 3 в сутки');
-  ins('e_999', 'esports', 90, T0 + 3300);
+  ins('e_999', 'blog', 90, T0 + 3300);
   for (let i = 0; i < 4; i++) await runCycle(env, { now: T0 + 3400 + i * 400, fetcher });
   const extra = chat().filter((t) => /Заголовок/.test(t));
   assert.equal(extra.length, 4, 'очень важное (≥70) выходит сверх лимита');

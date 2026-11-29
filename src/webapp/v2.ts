@@ -11,6 +11,9 @@ import { catalogHas } from '../catalog.ts';
 import { steamBalanceFor } from '../core/steambalance.ts';
 import { MARKETS, type Market } from '../core/recs.ts';
 import { auditDeal, nameFromUrl, type AuditMarketData } from '../core/dealaudit.ts';
+import { findChains, type ChainDeal, type Funds } from '../core/chains.ts';
+import { optimizeRow, optimizeTotals } from '../core/optimize.ts';
+import { replay, equityCurve, paperSellNet, PAPER_MAX_AGE_SEC, PAPER_START_MIN_KOP, PAPER_START_MAX_KOP, type PaperEvent } from '../core/paper.ts';
 import { goalProgress, goalQuote, GOALS_LIMIT, DEPOSIT_MAX_KOP, type GoalWallet } from '../core/goals.ts';
 
 export interface V2Ctx {
@@ -18,6 +21,8 @@ export interface V2Ctx {
   walletCur: () => Promise<{ per: number; code: string }>;
   json: (v: unknown, status?: number) => Response; bad: (e: string, status?: number) => Response;
   imagesFor: (d: D1Database, names: string[]) => Promise<Map<string, string>>;
+  /** Проверенные идеи «купить → продать» из последнего сканирования (те же, что во вкладке «Идеи»). */
+  deals: () => Promise<{ fetchedAt: number | null; list: ChainDeal[] }>;
 }
 
 const SITE_NAMES: Record<string, string> = { skinport: 'Skinport', csgomarket: 'Market.CSGO', waxpeer: 'Waxpeer', lisskins: 'LIS-SKINS', csfloat: 'CSFloat', buff163: 'Buff163', youpin898: 'YouPin', c5game: 'C5GAME' };
@@ -169,6 +174,124 @@ export async function handleV2(c: V2Ctx): Promise<Response | null> {
   if (path === 'deal-audit/history' && method === 'GET') {
     const r = (await d.prepare(`SELECT a.id, a.input_json AS input, a.result_json AS result, a.created_at AS at FROM audit_runs a WHERE a.telegram_id = ? ORDER BY a.created_at DESC LIMIT 20`).bind(tid).all<{ id: number; input: string; result: string; at: number }>()).results;
     return json({ ok: true, runs: r.map((x) => ({ id: x.id, at: x.at, input: JSON.parse(x.input), result: JSON.parse(x.result) })) });
+  }
+  // ---------- Цепочки перепродаж ----------
+  if (path === 'routes' && method === 'POST') {
+    const budget = kopIn(body.budgetKop);
+    if (!budget || budget <= 0 || budget > 10_000_000_000) return bad('Впиши сумму, которой готов рискнуть');
+    const funds: Funds = body.funds === 'cash' ? 'cash' : 'steam';
+    const maxSteps = Math.max(1, Math.min(3, Number(body.maxSteps) || 1));
+    const horizon = Math.max(7, Math.min(30, Number(body.horizonDays) || 7));
+    const { fetchedAt, list } = await c.deals();
+    const chains = findChains(list, budget, funds, maxSteps, horizon);
+    const imgs = await c.imagesFor(d, [...new Set(chains.flatMap((x) => x.steps.map((s) => s.deal.name)))]);
+    return json({ ok: true, fetchedAt, stale: !fetchedAt || now - fetchedAt > 2 * 3600, considered: list.length, chains: chains.map((ch) => ({ ...ch, steps: ch.steps.map((s) => ({ ...s, img: imgs.get(s.deal.name) ?? null, buyName: MARKETS[s.deal.buyAt as Market]?.name ?? s.deal.buyAt, sellName: MARKETS[s.deal.sellAt as Market]?.name ?? s.deal.sellAt })) })) });
+  }
+  if (path === 'routes/save' && method === 'POST') {
+    const n = (await d.prepare('SELECT COUNT(*) AS n FROM saved_routes WHERE telegram_id = ? AND created_at >= ?').bind(tid, now - 86400).first<{ n: number }>())?.n ?? 0;
+    if (n >= 20) return bad('Слишком много сохранений за сутки');
+    const raw = JSON.stringify(body.chain ?? null);
+    if (raw.length > 8000 || raw === 'null') return bad('bad_route');
+    await d.prepare('INSERT INTO saved_routes (telegram_id, json, created_at) VALUES (?, ?, ?)').bind(tid, raw, now).run();
+    return json({ ok: true });
+  }
+  if (path === 'routes/saved' && method === 'GET') {
+    const r = (await d.prepare('SELECT id, json, created_at AS at FROM saved_routes WHERE telegram_id = ? ORDER BY created_at DESC LIMIT 20').bind(tid).all<{ id: number; json: string; at: number }>()).results;
+    return json({ ok: true, routes: r.map((x) => ({ id: x.id, at: x.at, chain: JSON.parse(x.json) })) });
+  }
+  // ---------- Оптимизатор инвентаря ----------
+  if (path === 'inventory-optimize' && method === 'GET') {
+    const inv = (await d.prepare(`SELECT v.item_id AS id, i.market_hash_name AS name, SUM(v.qty) AS qty, MAX(v.marketable) AS marketable
+      FROM steam_inventory v JOIN items i ON i.id = v.item_id WHERE v.telegram_id = ? GROUP BY v.item_id, v.marketable ORDER BY i.market_hash_name LIMIT 300`).bind(tid).all<{ id: number; name: string; qty: number; marketable: number }>()).results;
+    const usd = (await db.loadLatestFx(d)).get('USD') ?? null;
+    const wallet = await c.walletCur();
+    const rows = [];
+    for (let i = 0; i < inv.length; i += 40) {
+      const part = inv.slice(i, i + 40);
+      const q = await db.quotesForItems(d, [...new Set(part.map((x) => x.id))]);
+      const sp = (await d.prepare(`SELECT name, json, updated_at FROM site_prices WHERE name IN (${part.map(() => '?').join(',')})`).bind(...part.map((x) => x.name)).all<{ name: string; json: string; updated_at: number }>()).results;
+      for (const x of part) {
+        const ev = steamEvidence(q.get(x.id) ?? [], null, usd, now);
+        const sites: Record<string, number> = {};
+        const row = sp.find((r) => r.name === x.name);
+        if (row && usd && now - row.updated_at <= SITE_MAX_AGE_SEC) { try { for (const [k, v] of Object.entries(JSON.parse(row.json) as Record<string, unknown>)) { if (typeof v === 'number' && SITE_PRICE_KIND[k] !== 'reference') { const kk = toKop(v, 'USD', usd); if (kk) sites[k] = kk; } } } catch { /* пропуск */ } }
+        rows.push(optimizeRow({ name: x.name, qty: x.qty, marketable: !!x.marketable, steamListing: ev.listing?.kop ?? null, steamVolume: ev.median24h?.volume ?? null, sites, uniquePriced: parseMarketHashName(x.name).uniquePriced }, wallet));
+      }
+    }
+    const imgs = await c.imagesFor(d, rows.map((r) => r.name));
+    const linked = !!(await d.prepare('SELECT steam_id FROM users WHERE telegram_id = ? AND (steam_id IS NOT NULL OR steam_vanity IS NOT NULL)').bind(tid).first());
+    return json({ ok: true, linked, totals: optimizeTotals(rows), rows: rows.map((r) => ({ ...r, img: imgs.get(r.name) ?? null, cashName: r.cash ? MARKETS[r.cash.market].name : null })) });
+  }
+  // ---------- Симулятор ----------
+  const paperAcc = () => d.prepare('SELECT id, start_kop, created_at FROM paper_accounts WHERE telegram_id = ? AND closed_at IS NULL ORDER BY id DESC LIMIT 1').bind(tid).first<{ id: number; start_kop: number; created_at: number }>();
+  const paperEvents = async (acc: number) => (await d.prepare(`SELECT e.kind, i.market_hash_name AS item, e.market, e.qty, e.price_kop AS priceKop, e.fee_kop AS feeKop, e.created_at AS at, e.quote_at AS quoteAt
+    FROM paper_events e JOIN items i ON i.id = e.item_id WHERE e.account_id = ? ORDER BY e.created_at, e.id LIMIT 500`).bind(acc).all<PaperEvent & { quoteAt: number }>()).results;
+  if (path === 'paper' && method === 'GET') {
+    const acc = await paperAcc();
+    if (!acc) return json({ ok: true, account: null });
+    const ev = await paperEvents(acc.id);
+    const r = replay(acc.start_kop, ev);
+    const usd = (await db.loadLatestFx(d)).get('USD') ?? null;
+    const wallet = await c.walletCur();
+    // Оценка позиций — по тем же правилам продажи (−1% к объявлению и комиссия), если есть свежая цена; иначе по цене покупки.
+    const positions = [];
+    for (const p of r.positions.slice(0, 30)) {
+      const it = await d.prepare('SELECT id FROM items WHERE market_hash_name = ?').bind(p.item).first<{ id: number }>();
+      const m = it ? await itemMarket(d, it.id, p.item, usd, now) : null;
+      const pt = m ? (p.market === 'steam' ? m.steamListing : m.sites[p.market] ?? null) : null;
+      const sell = pt && now - pt.at <= PAPER_MAX_AGE_SEC ? paperSellNet(pt.kop, p.market, wallet) : null;
+      positions.push({ ...p, markKop: sell ? sell.netKop * p.qty : null, markAt: pt?.at ?? null });
+    }
+    const markTotal = positions.reduce((a, p) => a + (p.markKop ?? p.costKop), 0);
+    const imgs = await c.imagesFor(d, positions.map((p) => p.item));
+    return json({ ok: true, account: { id: acc.id, startKop: acc.start_kop, createdAt: acc.created_at, cashKop: r.cashKop, realizedKop: r.realizedKop, trades: r.trades, equityKop: r.cashKop + markTotal },
+      positions: positions.map((p) => ({ ...p, img: imgs.get(p.item) ?? null, marketName: MARKETS[p.market].name })), curve: equityCurve(acc.start_kop, ev), events: ev.slice(-30).reverse() });
+  }
+  if (path === 'paper/start' && method === 'POST') {
+    const start = kopIn(body.startKop);
+    if (!start || start < PAPER_START_MIN_KOP || start > PAPER_START_MAX_KOP) return bad('Стартовый баланс — от 100 ₴ до 1 000 000 ₴');
+    await d.batch([
+      d.prepare('UPDATE paper_accounts SET closed_at = ? WHERE telegram_id = ? AND closed_at IS NULL').bind(now, tid),
+      d.prepare('INSERT INTO paper_accounts (telegram_id, start_kop, created_at) VALUES (?, ?, ?)').bind(tid, start, now),
+    ]);
+    return json({ ok: true });
+  }
+  if (path === 'paper/trade' && method === 'POST') {
+    const acc = await paperAcc();
+    if (!acc) return bad('Сначала открой виртуальный счёт');
+    const side = body.side === 'sell' ? 'sell' : body.side === 'buy' ? 'buy' : null;
+    const market = MARKET_KEYS.includes(body.market as Market) ? body.market as Market : null;
+    const qty = Number.isSafeInteger(body.qty) && (body.qty as number) >= 1 && (body.qty as number) <= 100 ? body.qty as number : null;
+    const key = typeof body.key === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(body.key) ? body.key : null;
+    if (!side || !market || !qty || !key) return bad('Проверь сделку: сторона, площадка, количество');
+    const repeated = await d.prepare('SELECT id FROM paper_events WHERE telegram_id = ? AND idem_key = ?').bind(tid, key).first();
+    if (repeated) return json({ ok: true, repeated: true });
+    const day = (await d.prepare('SELECT COUNT(*) AS n FROM paper_events WHERE telegram_id = ? AND created_at >= ?').bind(tid, now - 86400).first<{ n: number }>())?.n ?? 0;
+    if (day >= 100) return bad('Не больше 100 виртуальных сделок в сутки');
+    const it = await resolveItem(d, typeof body.name === 'string' ? body.name : '', now);
+    if (typeof it === 'string') return bad(it);
+    const usd = (await db.loadLatestFx(d)).get('USD') ?? null;
+    const m = await itemMarket(d, it.id, it.name, usd, now);
+    const pt = market === 'steam' ? m.steamListing : m.sites[market] ?? null;
+    if (!pt || now - pt.at > PAPER_MAX_AGE_SEC) return bad(`Нет свежей цены на ${MARKETS[market].name} — виртуальную сделку не проводим`);
+    const ev = await paperEvents(acc.id);
+    const st = replay(acc.start_kop, ev);
+    let price: number, fee: number;
+    if (side === 'buy') {
+      price = pt.kop; fee = 0;
+      if (price * qty > st.cashKop) return bad('Не хватает виртуальных денег');
+    } else {
+      const have = st.positions.find((p) => p.item === it.name && p.market === market);
+      if (!have || have.qty < qty) return bad('В симуляции нет столько этого предмета на этой площадке');
+      const s = paperSellNet(pt.kop, market, await c.walletCur());
+      if (!s) return bad('Цена слишком мала для продажи');
+      price = s.priceKop; fee = s.feeKop * qty;
+    }
+    await d.prepare(`INSERT OR IGNORE INTO paper_events (account_id, telegram_id, kind, item_id, market, qty, price_kop, fee_kop, quote_kop, quote_at, idem_key, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(acc.id, tid, side, it.id, market, qty, price, fee, pt.kop, pt.at, key, now).run();
+    // Цена предмета нужна и дальше (оценка позиции) — тихое наблюдение, как у целей.
+    if (side === 'buy') await d.prepare(`INSERT OR IGNORE INTO watchlist (telegram_id, item_id, active, priority, created_at, source) VALUES (?, ?, 1, 1, ?, 'goal')`).bind(tid, it.id, now).run();
+    return json({ ok: true, priceKop: price, feeKop: fee, quoteAt: pt.at });
   }
   return null;
 }

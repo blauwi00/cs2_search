@@ -1113,7 +1113,7 @@ function deals() {
             return '<div class="rc"><div class="hd">' + pic(x.img, '📈') + '<div class="n">' + esc(x.name) + '<div class="c">' + x.vol24h + ' продаж в Steam за сутки</div></div><span class="act a-buy">📈 +' + Math.round(x.trendBp / 100) + '%</span></div>' +
               '<div class="mut" style="font-size:13px">В Steam сейчас ' + uahShort(x.priceKop) + '. Чтобы вернуть потраченное после комиссии, выставляй не дешевле ' + uahShort(x.breakevenKop) + '.</div></div>';
           }).join('');
-        } else h += '<div class="card mut" style="font-size:14px">Сейчас нет предметов по карману, которые и продаются каждый день, и дорожали за неделю. Лучше не покупать ради покупки.</div>';
+        } else h += '<div class="card mut" style="font-size:14px">Раздел на паузе: подбор считался по средним ценам продаж, которые оказались завышены. Вернём, когда переведём на живые цены Steam.</div>';
       }
       h += '<div class="row" id="r-stats" style="margin-bottom:6px"><div class="ic">📊</div><div class="m"><div class="n">Честная статистика</div><div class="d" id="r-stats-d">Сколько рекомендаций в плюсе через 7 дней, когда можно продать</div></div><div class="mut">›</div></div>';
     }
@@ -2511,12 +2511,12 @@ function collections() {
     var h = recSwitch('coll');
     var all = r.list, nRem = 0, nSig = 0, nAct = 0;
     all.forEach(function (c) { if (c.rotation) nSig++; if (c.status && c.status.s === 'removed') nRem++; if (c.status && c.status.s === 'active') nAct++; });
-    h += '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px">' + tile('Коллекций', all.length, '', 'с ценами') + tile('Убраны', nRem, '', 'из дропа') + tile('Ротация', nSig ? nSig : 'нет', nSig ? 'pos' : '', 'сигналы') + '</div>';
+    h += '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px">' + tile('Коллекций', all.length, '', 'с ценами') + tile('Убраны', nRem, '', 'из дропа') + tile('В дропе', nAct, '', 'сейчас') + '</div>';
     if (!all.length) {
       h += '<div class="empty"><div class="e">⏳</div>Данные по коллекциям появятся после ближайшей проверки рынка.</div>';
       view.innerHTML = h; bindRecSwitch(); deEmoji(view); return;
     }
-    h += '<div class="seg scroll" id="cf">' + [['all', 'Все'], ['sig', 'Сигналы'], ['act', 'В дропе'], ['rem', 'Убраны'], ['cases', 'Кейсы']].map(function (t) { return '<button data-f="' + t[0] + '" class="' + (state.collF === t[0] ? 'on' : '') + '">' + t[1] + '</button>'; }).join('') + '</div>';
+    h += '<div class="seg scroll" id="cf">' + [['all', 'Все'], ['act', 'В дропе'], ['rem', 'Убраны'], ['cases', 'Кейсы']].map(function (t) { return '<button data-f="' + t[0] + '" class="' + (state.collF === t[0] ? 'on' : '') + '">' + t[1] + '</button>'; }).join('') + '</div>';
     var hasCrate = function (c) { return c.crates.some(function (x) { return x.priceText != null || x.priceUsd != null; }); };
     var f = state.collF;
     var rank = function (c) { return c.rotation ? 0 : c.status && c.status.s === 'active' ? 1 : c.status ? 2 : 3; };

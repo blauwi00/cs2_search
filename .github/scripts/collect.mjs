@@ -49,7 +49,7 @@ async function toWorker(path, body) {
   return JSON.parse(text);
 }
 
-const { items, needCatalog, fx = {}, imgCursor = 0, rally = null, steamPauseUntil = 0, newsNeedRu = [], missingImages = [], needSteamAvg = [], steamAvgAt = 0, inventorySync = [], trackNames = [], card = null, sitePriceNames = [], needCaseEv = false, collVol = [], sitePricePartial = false } = await toWorker('/ingest/items');
+const { items, needCatalog, fx = {}, imgCursor = 0, rally = null, steamPauseUntil = 0, newsNeedRu = [], missingImages = [], needSteamAvg = [], steamAvgAt = 0, inventorySync = [], trackNames = [], card = null, sitePriceNames = [], needCaseEv = false, collVol = [], sitePricePartial = false, needMarketWeek = false } = await toWorker('/ingest/items');
 
 // Бережём Steam: не больше STEAM_MAX_REQ запросов за запуск (раньше было до ~140 — Steam отвечал 429 почти каждый запуск).
 // После 429 — сразу стоп и пауза на несколько запусков (её держит Worker: steamPauseUntil, растёт 30 мин → 3 ч).
@@ -540,6 +540,23 @@ if (!HOME && steamAvg.size) {
       const tsv = buildTsv(day, rows, srcAt);
       const r = await putIfMissing({ repo, token, path: dayPath(day), contentB64: gzipB64(tsv), message: `Цены за ${day}: ${rows.size} предметов` });
       console.log(`Архив цен ${day}: ${r === 'saved' ? 'записано' : 'уже есть'} (${rows.size} предметов, ${(tsv.length / 1e6).toFixed(1)} МБ до сжатия) → ${repo}`);
+      // «Рынок за неделю»: сегодняшние цены против файла недельной давности (если его нет — 6 или 8 дней).
+      if (needMarketWeek) {
+        try {
+          const { computeMarketWeek, fetchDay } = await import('./marketweek.mjs');
+          let A = null, from = null;
+          for (const back of [7, 6, 8]) {
+            const d = new Date(utcNow.getTime() - back * 86400000).toISOString().slice(0, 10);
+            A = await fetchDay({ repo, token, path: dayPath(d) }); if (A) { from = d; break; }
+          }
+          if (!A) console.log('Рынок за неделю: нет файла недельной давности');
+          else {
+            const w = computeMarketWeek(A, rows, from, day);
+            console.log(`Рынок за неделю ${from} → ${day}:`, Object.entries(w.cats).map(([c, v]) => `${c} ${v.d}%`).join(', '));
+            console.log('Рынок за неделю:', await toWorker('/ingest', { kind: 'market_week', fetchedAt: now(), ...w }));
+          }
+        } catch (e) { console.error('Рынок за неделю: ОШИБКА —', e.message); }
+      }
     } catch (e) {
       console.error('Архив цен: ОШИБКА —', e.message);
     }

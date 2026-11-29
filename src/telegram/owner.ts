@@ -11,7 +11,7 @@ import { say, type H } from './context.ts';
 import { nextAllowed } from '../core/audience.ts';
 import { composeChannelPost, botButton, botUsername, getMeta, setMetaStmt, channelUrlOf, SLOTS, ALL_SLOTS, type Slot } from '../core/channel.ts';
 
-const SLOT_RU: Record<Slot, string> = { ideas: 'Рекомендации дня + итог недельной давности (10:00)', rubric: 'Рубрика дня: «Окупается ли кейс» пн/чт, «Что отслеживают» сб, «Истории CS2» вт/ср/пт/вс (13:00)', trends: 'Растут в цене (15:00)', cases: 'Кейсы: дорожают/дешевеют (20:00)', weekly: 'Итог недели (вс 19:00)' };
+const SLOT_RU: Record<Slot, string> = { ideas: 'Рекомендации дня + итог недельной давности (10:00)', market: 'Рынок за неделю: при движении от 4% и по воскресеньям (11:00)', rubric: 'Рубрика дня: «Окупается ли кейс» пн/чт, «Что отслеживают» сб, «Истории CS2» вт/ср/пт/вс (13:00)', trends: 'Растут в цене (15:00)', cases: 'Кейсы: дорожают/дешевеют (20:00)', weekly: 'Итог недели (вс 19:00)' };
 
 export async function channelCommand(h: H, arg: string): Promise<void> {
   if (!h.isAdmin) return;

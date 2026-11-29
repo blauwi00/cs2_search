@@ -18,6 +18,7 @@ import { parseScan, mergeScan, safeImg } from './core/recs.ts';
 import { sanitizeAssets, type AssetDetail } from './core/inspect.ts';
 import { ideasToTrack, checkStmts, cleanSnippet, newsImage, CHECK_AFTER, type IdeaRow } from './core/insights.ts';
 import { setMetaStmt, getMeta } from './core/channel.ts';
+import { parseMarketWeek } from './core/marketweek.ts';
 import { parseMajorPo, mergePo, type PoMap } from './core/major.ts';
 import { parseSteamLive, steamLiveStmts, steamLiveFor, ruNamesStmts, rebuildRuLines } from './core/steamlive.ts';
 import { TelegramClient } from './telegram/api.ts';
@@ -116,6 +117,7 @@ export async function handleIngest(req: Request, env: Env, now: number, rawDb?: 
       // Записи в D1 за сегодня по источникам (выборочный учёт, ≈). Бесплатный лимит — 100 000 строк в сутки.
       writes: Object.fromEntries(Object.entries(await db.counters(d, now)).filter(([k]) => k.startsWith('w:'))),
       collVol: await (async () => { try { const c = await loadCollections(d); const t = collVolTasks(c.stats, c.vols, now, await collCurrencies(d), await loadReq(d)); await popReq(d, t); return t.map((x) => ({ ...x, id: STEAM_CURRENCY_ID[x.code] })); } catch { return []; } })(),
+      needMarketWeek: await (async () => { try { return (JSON.parse((await getMeta(d, 'market_week')) ?? '{}').to ?? '') !== new Date(now * 1000).toISOString().slice(0, 10); } catch { return true; } })(),
       needCaseEv: await (async () => { try { return now - (JSON.parse((await getMeta(d, 'case_ev')) ?? '{}').at ?? 0) > 20 * 3600; } catch { return true; } })(),
       newsNeedRu: (await d.prepare('SELECT gid FROM news WHERE summary_ru IS NULL AND ru_posted_at IS NULL AND published_at >= ? ORDER BY published_at DESC LIMIT 3').bind(now - 3 * 86400).all<{ gid: string }>()).results.map((r) => r.gid),
       // Пауза для Steam после 429 (сборщик в это время Steam не трогает).
@@ -483,6 +485,11 @@ export async function handleIngest(req: Request, env: Env, now: number, rawDb?: 
         await setMetaStmt(d, 'collections_vol', JSON.stringify({ ...cur.vols, ...fresh })).run();
       }
       result.stored = Object.keys(fresh).length;
+    } else if (body.kind === 'market_week') {
+      // «Рынок за неделю»: медианы изменения цен по категориям из архива площадок (считает сборщик).
+      const w = parseMarketWeek(body as unknown as Record<string, unknown>);
+      if (w) await setMetaStmt(d, 'market_week', JSON.stringify(w)).run();
+      result.stored = w ? Object.keys(w.cats).length : 0;
     } else if (body.kind === 'major_po') {
       // Точечные цены Steam на предметы мейджора от сборщика GitHub (запасной источник для «Табло мейджора», пока нет домашнего).
       const fresh = parseMajorPo(body.items, now);

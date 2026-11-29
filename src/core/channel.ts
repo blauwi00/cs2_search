@@ -14,15 +14,16 @@ import { CHECK_AFTER, ensureTodayIdeas, ideasPost, weeklyPost, type CaseStat, ty
 import { formatUah, formatSignedUah, renderMoney } from '../utils/money.ts';
 import { loadRates, curFor } from '../currency/display.ts';
 import { rubricFor, pickCaseEV, caseEvPost, caseEvCard, trackedPost, storyPost, storyAt, storyQuote, TRACKED_MIN_USERS, type RubricKind, type CaseEV } from './rubrics.ts';
+import { parseMarketWeek, marketDue, marketPost, type MarketWeek } from './marketweek.ts';
 import { composeMajor, type BaseMap, type PoMap } from './major.ts';
 import { hook, dealBlock, dealLines, moveLine, FOOT_DEALS, pct, plus, ruDate } from './postfmt.ts';
 
-export type Slot = 'ideas' | 'rubric' | 'trends' | 'cases' | 'weekly';
+export type Slot = 'ideas' | 'market' | 'rubric' | 'trends' | 'cases' | 'weekly';
 /** weekday: 0 = воскресенье (по Варшаве); без него — каждый день. */
 export const SLOTS: { slot: Slot; hour: number; weekday?: number }[] = [
-  { slot: 'ideas', hour: 10 }, { slot: 'rubric', hour: 13 }, { slot: 'trends', hour: 15 }, { slot: 'weekly', hour: 19, weekday: 0 }, { slot: 'cases', hour: 20 },
+  { slot: 'ideas', hour: 10 }, { slot: 'market', hour: 11 }, { slot: 'rubric', hour: 13 }, { slot: 'trends', hour: 15 }, { slot: 'weekly', hour: 19, weekday: 0 }, { slot: 'cases', hour: 20 },
 ];
-export const ALL_SLOTS: Slot[] = ['ideas', 'rubric', 'trends', 'cases', 'weekly'];
+export const ALL_SLOTS: Slot[] = ['ideas', 'market', 'rubric', 'trends', 'cases', 'weekly'];
 
 const fmt = (k: number | null) => formatUah(k);
 
@@ -180,6 +181,13 @@ export async function composeChannelPost(d: D1Database, slot: Slot, now: number)
     }
     return { text, image, card: full };
   };
+  if (slot === 'market') {
+    // «Рынок за неделю» (медианы архива цен площадок от сборщика): только при заметном движении или в воскресенье.
+    let w: MarketWeek | null = null;
+    try { w = parseMarketWeek(JSON.parse((await getMeta(d, 'market_week')) ?? 'null') ?? {}); } catch { w = null; }
+    if (!marketDue(w, new Date(now * 1000).toISOString().slice(0, 10), warsawWeekday(now) === 0, Number(await getMeta(d, 'market_last_post')) || 0, now)) return null;
+    return { text: marketPost(w!, now), image: null, card: null, meta: [['market_last_post', String(now)]] };
+  }
   if (slot === 'rubric') {
     // «Табло мейджора» — каждый день, пока идёт мейджор (и после финала — пока цены двигаются); нет данных — обычная рубрика.
     const obj = <T>(raw: string | null): T => { try { const v = JSON.parse(raw ?? '{}'); return v && typeof v === 'object' ? v : ({} as T); } catch { return {} as T; } };

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseMarketWeek, bigMoves, marketPost, marketDue } from '../src/core/marketweek.ts';
+import { parseMarketWeek, bigMoves, marketPost, marketDue, dayAlertCats, dayAlertKeys, marketDayPost } from '../src/core/marketweek.ts';
 // @ts-expect-error — модуль сборщика на JS
 import { computeMarketWeek, category } from '../.github/scripts/marketweek.mjs';
 
@@ -54,4 +54,16 @@ test('сборщик: медианы по категориям, выбросы �
   assert.equal(w.cats.knives.d, -8);
   assert.equal(category('Fracture Case'), 'cases');
   assert.equal(category('★ Sport Gloves | Vice (Field-Tested)'), 'gloves');
+});
+
+test('срочно за сутки: от 3%, данные не старше 2 часов, по категории в одну сторону не чаще раза в сутки', () => {
+  const D = { ...W, from: '2026-11-28', cats: { ...W.cats, knives: { d: -3.4, by: { waxpeer: -4, csfloat: -3.4, buff163: -2.9 }, n: 14000, down: 3, up: 0 } } };
+  assert.deepEqual(dayAlertCats(D as never, {}, NOW, NOW - 600), ['cases', 'knives', 'gloves']);
+  assert.deepEqual(dayAlertCats(D as never, {}, NOW, NOW - 3 * 3600), [], 'старые данные — молчим');
+  assert.deepEqual(dayAlertCats(D as never, { 'knives:down': NOW - 3600, 'cases:down': NOW - 3600 }, NOW, NOW - 600), ['gloves']);
+  assert.deepEqual(dayAlertCats(D as never, { 'knives:up': NOW - 3600 }, NOW, NOW - 600), ['cases', 'knives', 'gloves'], 'другое направление — новость');
+  assert.deepEqual(dayAlertKeys(D as never, ['knives']), ['knives:down']);
+  const t = marketDayPost(D as never, ['knives'], NOW);
+  assert.match(t.split('\n')[0]!, /Сегодня дешевеют ножи −3,4% за сутки/);
+  assert.ok(t.includes('Ножи по площадкам: Waxpeer −4%, CSFloat −3,4%, Buff163 −2,9%') && t.includes('вчера $35,98') && t.includes('не совет'));
 });

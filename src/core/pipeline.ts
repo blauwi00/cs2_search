@@ -26,6 +26,7 @@ import { outcomeAfter } from './quality.ts';
 import { warsawHour, warsawDate, utcDay } from '../utils/time.ts';
 import { steamListingUrl, type Fetcher } from '../utils/http.ts';
 import { deliverAt, enqueueStmt, enqueueEditsStmt, loadUserSettings, withDefaults, type Delivery } from './audience.ts';
+import { parseMarketWeek, dayAlertCats, dayAlertKeys, marketDayPost, type MarketWeek } from './marketweek.ts';
 import { selfCheckIssues, selfCheckInput, dueIssues } from './selfcheck.ts';
 import { loadRefs, refsWarning, refsChannelKb } from './refs.ts';
 import { ANNOUNCEMENTS, buildCard, composeChannelPost, dueSlot, getMeta, setMetaStmt, botUsername, botButton, channelUrlOf, ALL_SLOTS, type Slot } from './channel.ts';
@@ -902,6 +903,18 @@ export async function jobChannel(ctx: Ctx): Promise<void> {
     if (writes.length) await ctx.db.batch(writes);
     return;
   }
+  // 0б. Срочно: сильное движение рынка за сутки (сборщик считает раз в час) — днём по Варшаве, сразу, не дожидаясь расписания.
+  let dayAlert: { w: MarketWeek; cats: string[]; sent: Record<string, number> } | null = null;
+  if (warsawHour(ctx.now) >= 9 && warsawHour(ctx.now) < 22) {
+    try {
+      const raw = JSON.parse((await getMeta(ctx.db, 'market_day')) ?? 'null') as (Record<string, unknown> & { at?: number }) | null;
+      const w = raw ? parseMarketWeek(raw) : null;
+      let sent: Record<string, number> = {};
+      try { sent = JSON.parse((await getMeta(ctx.db, 'market_alert_sent')) ?? '{}'); } catch { sent = {}; }
+      const cats = w ? dayAlertCats(w, sent, ctx.now, Number(raw?.at) || 0) : [];
+      if (w && cats.length) dayAlert = { w, cats, sent };
+    } catch { dayAlert = null; }
+  }
   // 1. Обновление CS2 — не старше 3 суток, по одному за запуск.
   // Ждём краткое содержание на русском до 45 минут после выхода обновления; дольше — публикуем как есть.
   const n = await ctx.db.prepare(`SELECT * FROM news WHERE source = 'valve' AND posted_at IS NULL AND (importance IS NULL OR importance >= ${IMP_SKIP}) AND published_at >= ? AND (summary_ru IS NOT NULL OR published_at < ?) ORDER BY published_at LIMIT 1`)
@@ -921,6 +934,12 @@ export async function jobChannel(ctx: Ctx): Promise<void> {
     writes.push(ctx.db.prepare('UPDATE news SET posted_at = ? WHERE gid = ?').bind(ctx.now, n.gid));
     const id = await post(newsPost(n), newsKb(n, user), n.image ?? null);
     if (id) writes.push(ctx.db.prepare('UPDATE news SET msg_id = ? WHERE gid = ?').bind(id, n.gid));
+  } else if (dayAlert) {
+    // 1а. Срочный пост о сильном движении цен за сутки.
+    if (await post(marketDayPost(dayAlert.w, dayAlert.cats, ctx.now), botButton(user), null)) {
+      for (const k of dayAlertKeys(dayAlert.w, dayAlert.cats)) dayAlert.sent[k] = ctx.now;
+      writes.push(setMetaStmt(ctx.db, 'market_alert_sent', JSON.stringify(dayAlert.sent)));
+    }
   } else if (await extraNewsStep(ctx, chat, user, post, writes)) {
     // 1a. Новость не от Valve (Reddit, файлы игры, киберспорт): первые 3 — тебе в личку на одобрение, дальше — в канал.
   } else if (announceDue(ctx)) {

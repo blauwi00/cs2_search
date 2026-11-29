@@ -118,6 +118,7 @@ export async function handleIngest(req: Request, env: Env, now: number, rawDb?: 
       // Записи в D1 за сегодня по источникам (выборочный учёт, ≈). Бесплатный лимит — 100 000 строк в сутки.
       writes: Object.fromEntries(Object.entries(await db.counters(d, now)).filter(([k]) => k.startsWith('w:'))),
       collVol: await (async () => { try { const c = await loadCollections(d); const t = collVolTasks(c.stats, c.vols, now, await collCurrencies(d), await loadReq(d)); await popReq(d, t); return t.map((x) => ({ ...x, id: STEAM_CURRENCY_ID[x.code] })); } catch { return []; } })(),
+      needMarketDay: await (async () => { try { return now - (Number(JSON.parse((await getMeta(d, 'market_day')) ?? '{}').at) || 0) >= 3300; } catch { return true; } })(),
       needMarketWeek: await (async () => { try { return (JSON.parse((await getMeta(d, 'market_week')) ?? '{}').to ?? '') !== new Date(now * 1000).toISOString().slice(0, 10); } catch { return true; } })(),
       needCaseEv: await (async () => { try { return now - (JSON.parse((await getMeta(d, 'case_ev')) ?? '{}').at ?? 0) > 20 * 3600; } catch { return true; } })(),
       newsNeedRu: (await d.prepare('SELECT gid FROM news WHERE summary_ru IS NULL AND ru_posted_at IS NULL AND published_at >= ? ORDER BY published_at DESC LIMIT 3').bind(now - 3 * 86400).all<{ gid: string }>()).results.map((r) => r.gid),
@@ -489,6 +490,11 @@ export async function handleIngest(req: Request, env: Env, now: number, rawDb?: 
         await setMetaStmt(d, 'collections_vol', JSON.stringify({ ...cur.vols, ...fresh })).run();
       }
       result.stored = Object.keys(fresh).length;
+    } else if (body.kind === 'market_day') {
+      // Срочное: текущие цены площадок против вчерашнего снимка архива (сборщик, раз в час).
+      const w = parseMarketWeek(body as unknown as Record<string, unknown>);
+      if (w) await setMetaStmt(d, 'market_day', JSON.stringify({ ...w, at: now })).run();
+      result.stored = w ? Object.keys(w.cats).length : 0;
     } else if (body.kind === 'market_week') {
       // «Рынок за неделю»: медианы изменения цен по категориям из архива площадок (считает сборщик).
       const w = parseMarketWeek(body as unknown as Record<string, unknown>);

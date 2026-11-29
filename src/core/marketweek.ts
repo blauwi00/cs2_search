@@ -38,8 +38,8 @@ export function parseMarketWeek(b: Record<string, unknown>): MarketWeek | null {
 }
 
 /** Есть ли заметное движение: категория сдвинулась на MOVE_PCT% и площадки в основном согласны. */
-export function bigMoves(w: MarketWeek): string[] {
-  return CATS.filter((c) => { const m = w.cats[c]; return m && Math.abs(m.d) >= MOVE_PCT && (m.d < 0 ? m.down : m.up) >= Math.max(2, Object.keys(m.by).length - 1); });
+export function bigMoves(w: MarketWeek, minPct = MOVE_PCT): string[] {
+  return CATS.filter((c) => { const m = w.cats[c]; return m && Math.abs(m.d) >= minPct && (m.d < 0 ? m.down : m.up) >= Math.max(2, Object.keys(m.by).length - 1); });
 }
 
 const sp = (p: number) => `${p > 0 ? '+' : p < 0 ? '−' : ''}${Math.abs(p).toFixed(1).replace('.', ',').replace(',0', '')}%`;
@@ -72,4 +72,32 @@ export function marketDue(w: MarketWeek | null, todayUtc: string, sunday: boolea
   if (age > 2) return false;
   if (sunday) return true;
   return bigMoves(w).length > 0 && now - lastPostAt >= MARKET_COOLDOWN_SEC;
+}
+
+// ---------- Срочно: сильное движение за сутки ----------
+// Сборщик раз в час сравнивает текущие цены площадок со вчерашним снимком архива. Категория сдвинулась на DAY_PCT% и больше
+// (площадки согласны) — пост сразу, днём по Варшаве; по одной категории в одну сторону — не чаще раза в сутки.
+export const DAY_PCT = 3;
+export const DAY_ALERT_REPEAT_SEC = 22 * 3600;
+
+/** Какие категории пора объявить: сильное движение и по этой категории в эту сторону не писали почти сутки. */
+export function dayAlertCats(w: MarketWeek | null, sent: Record<string, number>, now: number, at: number): string[] {
+  if (!w || now - at > 2 * 3600) return []; // данные не старше двух часов
+  return bigMoves(w, DAY_PCT).filter((c) => { const k = `${c}:${w.cats[c]!.d < 0 ? 'down' : 'up'}`; return !(sent[k] && now - sent[k]! < DAY_ALERT_REPEAT_SEC); });
+}
+export const dayAlertKeys = (w: MarketWeek, cats: string[]): string[] => cats.map((c) => `${c}:${w.cats[c]!.d < 0 ? 'down' : 'up'}`);
+
+export function marketDayPost(w: MarketWeek, cats: string[], now: number): string {
+  const fall = cats.every((c) => w.cats[c]!.d < 0);
+  const head = cats.map((c) => `${CAT_RU[c]!.toLowerCase()} ${sp(w.cats[c]!.d)}`).join(', ');
+  const out = [`🚨 <b>${fall ? 'Сегодня дешевеют' : 'Сегодня дорожают'} ${head} за сутки</b> · ${ruDate(now)}`, '',
+    `Середина цен (медиана) по тысячам предметов на площадках, вчерашний снимок ${dm(w.from)} → сейчас:`];
+  for (const c of CATS) { const m = w.cats[c]; if (m) out.push(`• ${CAT_RU[c]}: <b>${sp(m.d)}</b>`); }
+  for (const c of cats) { const m = w.cats[c]!; out.push('', `${CAT_RU[c]} по площадкам: ${Object.entries(m.by).map(([k, p]) => `${MKT_RU[k]} ${sp(p)}`).join(', ')}.`); }
+  if (cats.includes('knives') && w.cheap.length) {
+    out.push('', '<b>Самые дешёвые ножи сейчас</b>');
+    for (const k of w.cheap) out.push(`• ${esc(k.name.replace(/^★ /, ''))} — <b>${usd(k.now)}</b> (вчера ${usd(k.was)}, ${MKT_RU[k.market]})`);
+  }
+  out.push('', '<i>Цены объявлений на площадках, а не сделки. Это не совет покупать или продавать.</i>');
+  return out.join('\n');
 }

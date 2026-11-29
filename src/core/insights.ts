@@ -103,11 +103,12 @@ export function ideasPost(rows: IdeaRow[], yesterday: IdeaRow[], now: number): s
   if (!rows.length) {
     lines.push(`Сегодня выгодных сделок нет: нигде после всех комиссий не остаётся хотя бы ${fmt(IDEA_SETTINGS.minProfitKop)} и ${IDEA_SETTINGS.minRoiBp / 100}%. Бот ничего не придумывает, когда выгоды нет.`, '');
   }
-  rows.forEach((r, i) => {
+  rows.slice(0, 2).forEach((r, i) => {
     lines.push(...dealLines(i + 1, { name: r.name, buyName: MARKETS[r.buy_at].name, sellName: MARKETS[r.sell_at].name, payKop: r.pay_kop, sellKop: r.sell_kop, getKop: r.get_kop, profitKop: r.profit_kop, roiBp: r.roi_bp, cash: r.wallet === 'cash' }), '');
   });
+  if (rows.length > 2) lines.push(`Ещё ${rows.length - 2} — во вкладке «Идеи».`, '');
   if (y) lines.push(`<blockquote>${y}</blockquote>`, '');
-  lines.push(rows.length ? '<i>Цены на момент публикации, комиссии учтены. Не финансовый совет. Купленное нельзя продать 7 дней — через неделю, когда продажа станет возможной, покажем честный итог этих рекомендаций.</i>' : '<i>Завтра — снова проверка рынка.</i>');
+  lines.push(rows.length ? '<i>Оценка после комиссий. Не финансовый совет. Блокировка 7 дней; итог проверим через неделю.</i>' : '<i>Завтра — снова проверка рынка.</i>');
   return lines.join('\n');
 }
 

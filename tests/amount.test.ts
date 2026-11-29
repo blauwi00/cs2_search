@@ -3,7 +3,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const html = readFileSync(new URL('../src/webapp/app.html', import.meta.url), 'utf8');
+const base = new URL('../src/visual/', import.meta.url);
+const fragments: string[] = JSON.parse(readFileSync(new URL('manifest.json', base), 'utf8'));
+const html = fragments.map(p => readFileSync(new URL(p, base), 'utf8')).join('');
 const src = /function parseAmt\(v\) \{[\s\S]*?\n\}/.exec(html)![0];
 const parseAmt = new Function(src + '; return parseAmt;')() as (v: unknown) => number | null;
 

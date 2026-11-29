@@ -51,17 +51,17 @@ export function marketPost(w: MarketWeek, now: number): string {
   const lead = moves.length ? moves.map((c) => `${CAT_RU[c]!.toLowerCase()} ${sp(w.cats[c]!.d)}`).join(', ') : `весь рынок ${sp(w.cats.all?.d ?? 0)}`;
   const fall = moves.length && moves.every((c) => w.cats[c]!.d < 0), rise = moves.length && moves.every((c) => w.cats[c]!.d > 0);
   const out = [`${fall ? '📉' : rise ? '📈' : '📊'} <b>Рынок CS2 за неделю: ${lead}</b> · ${ruDate(now)}`, '',
-    `Середина цен (медиана) по тысячам предметов на ${Object.keys(w.cats.all?.by ?? {}).length || 5} площадках, ${dm(w.from)} → ${dm(w.to)}:`];
+    `Медианы цен объявлений · ${dm(w.from)} → ${dm(w.to)}:`];
   for (const c of CATS) { const m = w.cats[c]; if (m) out.push(`• ${CAT_RU[c]}: <b>${sp(m.d)}</b>`); }
   const kc = w.cats.knives_cheap, ke = w.cats.knives_exp;
   if (kc && ke && Math.abs(kc.d - ke.d) >= 2) out.push('', `Ножи до $300: ${sp(kc.d)}, ножи дороже $1000: ${sp(ke.d)} — ${Math.abs(kc.d) > Math.abs(ke.d) ? 'дешёвые двигаются сильнее' : 'дорогие двигаются сильнее'}.`);
   if (w.cheap.length) {
     out.push('', '<b>Самые дешёвые ножи сейчас</b>');
-    for (const k of w.cheap) out.push(`• ${esc(k.name.replace(/^★ /, ''))} — <b>${usd(k.now)}</b> (неделю назад ${usd(k.was)}, ${MKT_RU[k.market]})`);
+    for (const k of w.cheap.slice(0, 1)) out.push(`• ${esc(k.name.replace(/^★ /, ''))} — <b>${usd(k.now)}</b> (неделю назад ${usd(k.was)}, ${MKT_RU[k.market]})`);
   }
   const all = w.cats.all;
-  if (all) out.push('', `По площадкам: ${Object.entries(all.by).map(([m, p]) => `${MKT_RU[m]} ${sp(p)}`).join(', ')}.`);
-  out.push('', '<i>Цены объявлений на площадках, а не сделки. Это не совет покупать или продавать.</i>');
+  if (all && Object.keys(all.by).length) out.push('', `Источников: ${Object.keys(all.by).length} площадок.`);
+  out.push('', '<i>Цены объявлений, не сделки. Это не совет покупать или продавать.</i>');
   return out.join('\n');
 }
 
@@ -91,7 +91,7 @@ export function marketDayPost(w: MarketWeek, cats: string[], now: number): strin
   const fall = cats.every((c) => w.cats[c]!.d < 0);
   const head = cats.map((c) => `${CAT_RU[c]!.toLowerCase()} ${sp(w.cats[c]!.d)}`).join(', ');
   const out = [`🚨 <b>${fall ? 'Сегодня дешевеют' : 'Сегодня дорожают'} ${head} за сутки</b> · ${ruDate(now)}`, '',
-    `Середина цен (медиана) по тысячам предметов на площадках, вчерашний снимок ${dm(w.from)} → сейчас:`];
+    `Медианы объявлений · ${dm(w.from)} → сейчас:`];
   for (const c of CATS) { const m = w.cats[c]; if (m) out.push(`• ${CAT_RU[c]}: <b>${sp(m.d)}</b>`); }
   for (const c of cats) { const m = w.cats[c]!; out.push('', `${CAT_RU[c]} по площадкам: ${Object.entries(m.by).map(([k, p]) => `${MKT_RU[k]} ${sp(p)}`).join(', ')}.`); }
   if (cats.includes('knives') && w.cheap.length) {

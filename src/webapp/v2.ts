@@ -17,6 +17,7 @@ import { replay, equityCurve, paperSellNet, PAPER_MAX_AGE_SEC, PAPER_START_MIN_K
 import { runTimeMachine, type IndexPt } from '../core/timemachine.ts';
 import { CAT_RU } from '../core/v2data.ts';
 import { newsRuLines, type NewsItem } from '../core/insights.ts';
+import { publicStats, ALIAS_RE } from '../core/community.ts';
 import { goalProgress, goalQuote, GOALS_LIMIT, DEPOSIT_MAX_KOP, type GoalWallet } from '../core/goals.ts';
 
 export interface V2Ctx {
@@ -359,6 +360,62 @@ export async function handleV2(c: V2Ctx): Promise<Response | null> {
     const r = runTimeMachine(pts, p);
     if (!r) return json({ ok: true, result: null, points: pts.length, need: 7 });
     return json({ ok: true, cat, name: CAT_RU[cat], params: p, result: r });
+  }
+  // ---------- Сообщество (публичные виртуальные портфели) ----------
+  const accOf = (t: number) => d.prepare('SELECT id, start_kop, created_at FROM paper_accounts WHERE telegram_id = ? AND closed_at IS NULL ORDER BY id DESC LIMIT 1').bind(t).first<{ id: number; start_kop: number; created_at: number }>();
+  const evOf = async (acc: number) => (await d.prepare(`SELECT e.kind, i.market_hash_name AS item, e.market, e.qty, e.price_kop AS priceKop, e.fee_kop AS feeKop, e.created_at AS at FROM paper_events e JOIN items i ON i.id = e.item_id WHERE e.account_id = ? ORDER BY e.created_at, e.id LIMIT 500`).bind(acc).all<PaperEvent>()).results;
+  if (path === 'community' && method === 'GET') {
+    const me = await d.prepare('SELECT alias, is_public FROM public_profiles WHERE telegram_id = ?').bind(tid).first<{ alias: string; is_public: number }>();
+    const prof = (await d.prepare(`SELECT p.telegram_id AS t, p.alias FROM public_profiles p WHERE p.is_public = 1
+      AND (SELECT COUNT(*) FROM profile_reports r WHERE r.target = p.telegram_id) < 5 ORDER BY p.updated_at DESC LIMIT 100`).all<{ t: number; alias: string }>()).results;
+    const follows = new Set((await d.prepare('SELECT target FROM follows WHERE follower = ?').bind(tid).all<{ target: number }>()).results.map((x) => x.target));
+    const list = [];
+    for (const p of prof) {
+      const acc = await accOf(p.t); if (!acc) continue;
+      const st = publicStats(acc.start_kop, acc.created_at, await evOf(acc.id), now);
+      list.push({ alias: p.alias, mine: p.t === tid, followed: follows.has(p.t), ...st });
+    }
+    list.sort((a, b) => Number(b.ranked) - Number(a.ranked) || b.returnBp - a.returnBp);
+    return json({ ok: true, me: me ? { alias: me.alias, public: !!me.is_public } : null, profiles: list.slice(0, 50) });
+  }
+  if (seg[0] === 'community' && seg[1] === 'p' && seg[2] && method === 'GET') {
+    const p = await d.prepare('SELECT telegram_id AS t, alias FROM public_profiles WHERE alias = ? AND is_public = 1').bind(decodeURIComponent(seg[2]).slice(0, 40)).first<{ t: number; alias: string }>();
+    if (!p) return bad('not_found', 404);
+    const acc = await accOf(p.t); if (!acc) return bad('not_found', 404);
+    const ev = await evOf(acc.id);
+    const r = replay(acc.start_kop, ev);
+    const followed = !!(await d.prepare('SELECT 1 FROM follows WHERE follower = ? AND target = ?').bind(tid, p.t).first());
+    // Только виртуальные позиции и журнал (названия предметов и проценты), без сумм счёта и личных данных.
+    return json({ ok: true, alias: p.alias, mine: p.t === tid, followed, stats: publicStats(acc.start_kop, acc.created_at, ev, now),
+      positions: r.positions.map((x) => ({ item: x.item, qty: x.qty, market: x.market })), journal: ev.slice(-20).reverse().map((e) => ({ kind: e.kind, item: e.item, qty: e.qty, market: e.market, at: e.at })) });
+  }
+  if (path === 'community/profile' && method === 'POST') {
+    const alias = typeof body.alias === 'string' ? body.alias.trim() : '';
+    const pub = body.public === true;
+    const cur = await d.prepare('SELECT alias FROM public_profiles WHERE telegram_id = ?').bind(tid).first<{ alias: string }>();
+    if (!cur && !ALIAS_RE.test(alias)) return bad('Псевдоним: 3–20 букв, цифр или «_»');
+    if (pub && !(await accOf(tid))) return bad('Сначала открой виртуальный счёт в симуляторе: публикуется только он');
+    try {
+      if (!cur) await d.prepare('INSERT INTO public_profiles (telegram_id, alias, is_public, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').bind(tid, alias, pub ? 1 : 0, now, now).run();
+      else await d.prepare('UPDATE public_profiles SET is_public = ?, updated_at = ?' + (alias && ALIAS_RE.test(alias) ? ', alias = ?' : '') + ' WHERE telegram_id = ?').bind(...(alias && ALIAS_RE.test(alias) ? [pub ? 1 : 0, now, alias, tid] : [pub ? 1 : 0, now, tid])).run();
+    } catch { return bad('Этот псевдоним занят'); }
+    return json({ ok: true, public: pub });
+  }
+  if (path === 'community/follow' && method === 'POST') {
+    const p = await d.prepare('SELECT telegram_id AS t FROM public_profiles WHERE alias = ? AND is_public = 1').bind(typeof body.alias === 'string' ? body.alias : '').first<{ t: number }>();
+    if (!p || p.t === tid) return bad('not_found', 404);
+    const n = (await d.prepare('SELECT COUNT(*) AS n FROM follows WHERE follower = ?').bind(tid).first<{ n: number }>())?.n ?? 0;
+    if (body.on === false) await d.prepare('DELETE FROM follows WHERE follower = ? AND target = ?').bind(tid, p.t).run();
+    else { if (n >= 100) return bad('Не больше 100 подписок'); await d.prepare('INSERT OR IGNORE INTO follows (follower, target, created_at) VALUES (?, ?, ?)').bind(tid, p.t, now).run(); }
+    return json({ ok: true, on: body.on !== false });
+  }
+  if (path === 'community/report' && method === 'POST') {
+    const p = await d.prepare('SELECT telegram_id AS t FROM public_profiles WHERE alias = ?').bind(typeof body.alias === 'string' ? body.alias : '').first<{ t: number }>();
+    if (!p || p.t === tid) return bad('not_found', 404);
+    const reason = typeof body.reason === 'string' ? body.reason.replace(/[<>\u0000-\u001f]/g, '').slice(0, 200) : '';
+    const dup = await d.prepare('SELECT 1 FROM profile_reports WHERE reporter = ? AND target = ?').bind(tid, p.t).first();
+    if (!dup) await d.prepare('INSERT INTO profile_reports (reporter, target, reason, created_at) VALUES (?, ?, ?, ?)').bind(tid, p.t, reason || 'без причины', now).run();
+    return json({ ok: true });
   }
   return null;
 }

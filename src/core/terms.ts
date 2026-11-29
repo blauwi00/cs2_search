@@ -86,6 +86,8 @@ export function deleteUserStmts(d: D1Database, tid: number): D1PreparedStatement
     q('DELETE FROM paper_accounts WHERE telegram_id = ?'),
     q('DELETE FROM saved_routes WHERE telegram_id = ?'),
     q('DELETE FROM anomaly_mutes WHERE telegram_id = ?'),
+    q('DELETE FROM public_profiles WHERE telegram_id = ?'),
+    d.prepare('DELETE FROM follows WHERE follower = ? OR target = ?').bind(tid, tid),
     q('DELETE FROM watchlist WHERE telegram_id = ?'),
     q('DELETE FROM steam_inventory WHERE telegram_id = ?'),
     q('DELETE FROM steam_login WHERE telegram_id = ?'),

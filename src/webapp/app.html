@@ -424,6 +424,7 @@ html.gold body{background:#070707}
 .v2dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--amber);margin-right:6px;vertical-align:1px}.v2dot.on{animation:v2pulse .65s ease-out 1}
 @keyframes v2pulse{0%{box-shadow:0 0 0 0 rgba(242,169,59,.6)}100%{box-shadow:0 0 0 10px rgba(242,169,59,0)}}
 @media (prefers-reduced-motion:reduce){.v2dot.on{animation:none}}
+.v2pop{animation:v2pop .15s ease-out}@keyframes v2pop{50%{transform:scale(1.04)}}@media (prefers-reduced-motion:reduce){.v2pop{animation:none}}
 </style>
 </head>
 <body>
@@ -3034,6 +3035,7 @@ function toolsSheet() {
     '<div class="sec">Мои деньги</div><div class="v2grid">' + tile('t-goal', 'goal', 'Моя цель', 'Накопление на скин') + tile('t-routes', 'routes', 'Цепочки', 'Маршруты сделок') + tile('t-opt', 'inv', 'Оптимизатор', 'Чистая выручка') + '</div>' +
     '<div class="sec">Рынок</div><div class="v2grid">' + tile('t-radar', 'radar', 'Радар', 'Необычные изменения') + tile('t-idx', 'idx', 'Индексы', 'Динамика категорий') + tile('t-news', 'news', 'Обновления', 'Патчи и рынок') + '</div>' +
     '<div class="sec">Лаборатория</div><div class="v2grid">' + tile('t-paper', 'paper', 'Симулятор', 'Виртуальный счёт') + tile('t-tm', 'tm', 'Машина времени', 'Проверка стратегии') + tile('t-audit', 'audit', 'Аудит сделки', 'Посчитать до покупки') + '</div>' +
+    '<div class="sec">Сообщество</div><div class="v2grid">' + tile('t-soc', 'social', 'Сообщество', 'Публичные портфели') + '</div>' +
     '<div class="note">Инструменты только считают: бот ничего не покупает и не продаёт сам. Там, где данных пока мало, экран так и скажет — без выдуманных чисел.</div>');
   $('#t-goal').onclick = function () { haptic(); goalsSheet(); };
   $('#t-audit').onclick = function () { haptic(); auditSheet(); };
@@ -3044,6 +3046,7 @@ function toolsSheet() {
   $('#t-idx').onclick = function () { haptic(); indicesSheet(); };
   $('#t-news').onclick = function () { haptic(); impactSheet(); };
   $('#t-tm').onclick = function () { haptic(); timeSheet(); };
+  $('#t-soc').onclick = function () { haptic(); communitySheet(); };
 }
 // ---------- Моя цель ----------
 function goalsSheet() {
@@ -3503,6 +3506,51 @@ function timeSheet() {
       $('#tm-r').innerHTML = h; v2reveal();
     }).catch(function (e) { $('#tm-ok').disabled = false; $('#tm-r').innerHTML = ''; toast(e.message); });
   };
+}
+// ---------- Ценолов 2.0, этап D: сообщество ----------
+V2I.social = '<circle cx="9" cy="8" r="3"/><path d="M2 20v-2a7 7 0 0 1 14 0v2M16 5a3 3 0 0 1 0 6m2 4a5 5 0 0 1 4 5"/>';
+function communitySheet() {
+  sheet(v2head('Сообщество', 'Публичные виртуальные портфели', true) + '<div class="skel" style="height:200px"></div>');
+  v2wireBack(toolsSheet);
+  api('community').then(function (r) {
+    var h = v2head('Сообщество', 'Публичные виртуальные портфели', true);
+    h += '<div class="card"><div class="eyebrow">Мой профиль</div>' + (r.me ? '<div style="font-weight:700;font-size:16px;margin:4px 0">' + esc(r.me.alias) + '</div><div class="mut" style="font-size:13px">' + (r.me.public ? 'Виден всем: только виртуальный счёт, без балансов и ID.' : 'Скрыт. Никто не видит твой портфель.') + '</div>' +
+      '<button class="btn sec2" id="cm-t">' + (r.me.public ? 'Скрыть профиль' : 'Сделать профиль публичным') + '</button>' :
+      '<label class="f"><span>Псевдоним (3–20 букв, цифр, «_»)</span><input id="cm-a" maxlength="20" autocomplete="off"></label><button class="btn" id="cm-c">Создать профиль (скрытый)</button><div class="mut" style="font-size:12px;margin-top:6px">По умолчанию профиль скрыт. Публиковать можно только виртуальный счёт симулятора.</div>') + '</div>';
+    h += '<div class="sec">Портфели</div>';
+    if (!r.profiles.length) h += '<div class="card mut" style="font-size:13px">Публичных портфелей пока нет.</div>';
+    h += r.profiles.map(function (p, i) {
+      return '<div class="row" data-cp="' + i + '"><div class="ic">' + v2icon('social') + '</div><div class="m"><div class="n">' + esc(p.alias) + (p.mine ? ' · ты' : '') + (p.followed ? ' · ✓ подписка' : '') + '</div><div class="d">' + v2ch(p.returnBp) + ' · просадка ' + (p.maxDrawdownBp ? '−' + Math.round(p.maxDrawdownBp / 100) + '%' : '0%') + ' · сделок ' + p.trades + ' · ' + p.days + ' дн.' + (p.ranked ? '' : ' · ' + esc(p.reason)) + '</div></div><span class="mut">›</span></div>';
+    }).join('');
+    h += '<div class="note">Только виртуальные сделки симулятора: они записаны ботом и проверяемы. Ручные журналы не публикуются — их нельзя проверить. Это не рекомендации и не обещание дохода.</div>';
+    sheet(h); v2wireBack(toolsSheet);
+    if ($('#cm-c')) $('#cm-c').onclick = function () { var a = $('#cm-a').value.trim(); $('#cm-c').disabled = true; api('community/profile', { method: 'POST', body: { alias: a, public: false } }).then(function () { haptic('ok'); communitySheet(); }).catch(function (e) { $('#cm-c').disabled = false; toast(e.message); }); };
+    if ($('#cm-t')) $('#cm-t').onclick = function () { $('#cm-t').disabled = true; api('community/profile', { method: 'POST', body: { public: !r.me.public } }).then(function () { haptic(); communitySheet(); }).catch(function (e) { $('#cm-t').disabled = false; toast(e.message); }); };
+    Array.prototype.forEach.call(document.querySelectorAll('[data-cp]'), function (el) { el.onclick = function () { haptic(); communityProfile(r.profiles[+el.getAttribute('data-cp')].alias); }; });
+  }).catch(function (e) { toast(e.message); toolsSheet(); });
+}
+function communityProfile(alias) {
+  sheet(v2head(alias, 'Виртуальный портфель', true) + '<div class="skel" style="height:160px"></div>');
+  v2wireBack(communitySheet);
+  api('community/p/' + encodeURIComponent(alias)).then(function (r) {
+    var s = r.stats;
+    var h = v2head(r.alias, 'Виртуальный портфель', true) + '<div class="card v2virt"><div class="eyebrow v2vio">Виртуальный счёт</div><div class="v2num">' + v2ch(s.returnBp) + '</div><div class="mut" style="font-size:12px">по закрытым сделкам за ' + s.days + ' дн.' + (s.ranked ? '' : ' · ' + esc(s.reason)) + '</div>' +
+      '<div class="card" style="margin:10px 0 0;padding:4px 12px">' + kv('Макс. просадка', s.maxDrawdownBp ? '−' + String(Math.round(s.maxDrawdownBp / 10) / 10).replace('.', ',') + '%' : '0%') + kv('Сделок', s.trades) + '</div></div>';
+    if (r.positions.length) h += '<div class="sec">Позиции</div><div class="card" style="padding:4px 12px">' + r.positions.map(function (p) { return kv(esc(splitName(p.item).base), '×' + p.qty); }).join('') + '</div>';
+    if (r.journal.length) h += '<div class="sec">Последние сделки</div><div class="card" style="padding:4px 12px">' + r.journal.map(function (e) { return kv((e.kind === 'buy' ? 'Купил ' : 'Продал ') + esc(splitName(e.item).base), new Date(e.at * 1000).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' })); }).join('') + '</div>';
+    if (!r.mine) h += '<div class="btns"><button class="btn' + (r.followed ? ' sec2' : '') + '" id="cp-f">' + (r.followed ? 'Отписаться' : 'Подписаться') + '</button></div><div class="btns"><button class="btn sec2" id="cp-r">Пожаловаться</button></div>';
+    h += '<div class="note">Виртуальные деньги и условное исполнение. Повторять чужие сделки — на свой риск.</div>';
+    sheet(h); v2wireBack(communitySheet);
+    if ($('#cp-f')) $('#cp-f').onclick = function () {
+      var b = $('#cp-f'); b.disabled = true;
+      api('community/follow', { method: 'POST', body: { alias: r.alias, on: !r.followed } }).then(function () { haptic(); r.followed = !r.followed; b.disabled = false; b.textContent = r.followed ? 'Отписаться' : 'Подписаться'; b.classList.toggle('sec2', r.followed); b.classList.add('v2pop'); setTimeout(function () { b.classList.remove('v2pop'); }, 160); }).catch(function (e) { b.disabled = false; toast(e.message); });
+    };
+    if ($('#cp-r')) $('#cp-r').onclick = function () {
+      var b = $('#cp-r');
+      if (b.getAttribute('data-sure') !== '1') { b.setAttribute('data-sure', '1'); b.textContent = 'Точно пожаловаться?'; return; }
+      b.disabled = true; api('community/report', { method: 'POST', body: { alias: r.alias, reason: 'жалоба из приложения' } }).then(function () { haptic(); b.textContent = 'Жалоба отправлена'; }).catch(function (e) { b.disabled = false; toast(e.message); });
+    };
+  }).catch(function (e) { toast(e.message); communitySheet(); });
 }
 function more() {
   var row = function (id, ic, n, d) { return '<div class="row" id="' + id + '"><div class="ic">' + ic + '</div><div class="m"><div class="n">' + n + '</div><div class="d">' + d + '</div></div><div class="mut">›</div></div>'; };

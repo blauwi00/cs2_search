@@ -49,7 +49,7 @@ async function toWorker(path, body) {
   return JSON.parse(text);
 }
 
-const { items, needCatalog, fx = {}, imgCursor = 0, rally = null, steamPauseUntil = 0, newsNeedRu = [], missingImages = [], needSteamAvg = [], steamAvgAt = 0, inventorySync = [], trackNames = [], card = null, sitePriceNames = [], needCaseEv = false, collVol = [], sitePricePartial = false, needMarketWeek = false, needMarketDay = false } = await toWorker('/ingest/items');
+const { items, needCatalog, fx = {}, imgCursor = 0, rally = null, steamPauseUntil = 0, newsNeedRu = [], missingImages = [], needSteamAvg = [], steamAvgAt = 0, inventorySync = [], trackNames = [], card = null, sitePriceNames = [], needCaseEv = false, collVol = [], sitePricePartial = false, needMarketWeek = false, needMarketDay = false, needV2Market = false } = await toWorker('/ingest/items');
 
 // Бережём Steam: не больше STEAM_MAX_REQ запросов за запуск (раньше было до ~140 — Steam отвечал 429 почти каждый запуск).
 // После 429 — сразу стоп и пауза на несколько запусков (её держит Worker: steamPauseUntil, растёт 30 мин → 3 ч).
@@ -555,6 +555,29 @@ if (!HOME && steamAvg.size) {
             console.log('Рынок за сутки:', await toWorker('/ingest', { kind: 'market_day', fetchedAt: now(), ...w }));
           } else console.log('Рынок за сутки: нет вчерашнего файла');
         } catch (e) { console.error('Рынок за сутки: ОШИБКА —', e.message); }
+      }
+      // Ценолов 2.0: индексы рынка (фиксированная корзина с базового дня) и радар аномалий — раз в сутки по запросу Worker.
+      if (needV2Market) {
+        try {
+          const { fetchDay } = await import('./marketweek.mjs');
+          const { baskets, indexPoint, radar } = await import('./v2market.mjs');
+          const BASE = '2026-11-13';
+          const base = await fetchDay({ repo, token, path: dayPath(BASE) });
+          if (!base) console.log('Индексы: нет базового файла', BASE);
+          else {
+            const bk = baskets(base), indices = [], recent = [];
+            for (let t = Date.parse(BASE) + 86400000; t <= Date.parse(day); t += 86400000) {
+              const dd = new Date(t).toISOString().slice(0, 10);
+              const rowsD = dd === day ? rows : await fetchDay({ repo, token, path: dayPath(dd) });
+              if (!rowsD) continue;
+              for (const [cat, list] of Object.entries(bk)) { const pt = indexPoint(base, rowsD, list); if (pt) indices.push({ cat, day: dd, ...pt }); }
+              if (Date.parse(day) - t <= 7 * 86400000) recent.push(rowsD);
+            }
+            const anomalies = radar(recent, day);
+            console.log(`Индексы: ${indices.length} точек; радар: ${anomalies.length} событий (подтверждённых ${anomalies.filter((a) => a.confirmed).length})`);
+            console.log('Ценолов 2.0 рынок:', await toWorker('/ingest', { kind: 'v2_market', fetchedAt: now(), day, base: BASE, baskets: Object.fromEntries(Object.entries(bk).map(([k, v]) => [k, v.length])), indices, anomalies }));
+          }
+        } catch (e) { console.error('Индексы/радар: ОШИБКА —', e.message); }
       }
       if (needMarketWeek) {
         try {

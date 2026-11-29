@@ -1521,7 +1521,7 @@ async function appApi(req: Request, env: Env, now: number, tid: number, rawDb?: 
       return json({ ok: true });
     }
     // Ценолов 2.0: цели накопления и аудит сделки.
-    const v2 = await handleV2({ d, tid, now, method, path, seg, body, walletCur, json, bad, imagesFor,
+    const v2 = await handleV2({ d, tid, now, method, path, seg, body, walletCur, json, bad, imagesFor, query: url.search.slice(1),
       deals: async () => { const r = await recsFor(d, tid, now, memo); return { fetchedAt: r.fetchedAt, list: [...r.deals, ...r.hidden].map((x) => ({ name: x.name, buyAt: x.buyAt, sellAt: x.sellAt, payKop: x.payKop, getKop: x.getKop, profitKop: x.profitKop, wallet: x.wallet })) }; } });
     if (v2) return v2;
     return bad('not_found', 404);

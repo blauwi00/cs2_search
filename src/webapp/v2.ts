@@ -14,6 +14,9 @@ import { auditDeal, nameFromUrl, type AuditMarketData } from '../core/dealaudit.
 import { findChains, type ChainDeal, type Funds } from '../core/chains.ts';
 import { optimizeRow, optimizeTotals } from '../core/optimize.ts';
 import { replay, equityCurve, paperSellNet, PAPER_MAX_AGE_SEC, PAPER_START_MIN_KOP, PAPER_START_MAX_KOP, type PaperEvent } from '../core/paper.ts';
+import { runTimeMachine, type IndexPt } from '../core/timemachine.ts';
+import { CAT_RU } from '../core/v2data.ts';
+import { newsRuLines, type NewsItem } from '../core/insights.ts';
 import { goalProgress, goalQuote, GOALS_LIMIT, DEPOSIT_MAX_KOP, type GoalWallet } from '../core/goals.ts';
 
 export interface V2Ctx {
@@ -23,6 +26,7 @@ export interface V2Ctx {
   imagesFor: (d: D1Database, names: string[]) => Promise<Map<string, string>>;
   /** Проверенные идеи «купить → продать» из последнего сканирования (те же, что во вкладке «Идеи»). */
   deals: () => Promise<{ fetchedAt: number | null; list: ChainDeal[] }>;
+  query?: string;
 }
 
 const SITE_NAMES: Record<string, string> = { skinport: 'Skinport', csgomarket: 'Market.CSGO', waxpeer: 'Waxpeer', lisskins: 'LIS-SKINS', csfloat: 'CSFloat', buff163: 'Buff163', youpin898: 'YouPin', c5game: 'C5GAME' };
@@ -293,5 +297,71 @@ export async function handleV2(c: V2Ctx): Promise<Response | null> {
     if (side === 'buy') await d.prepare(`INSERT OR IGNORE INTO watchlist (telegram_id, item_id, active, priority, created_at, source) VALUES (?, ?, 1, 1, ?, 'goal')`).bind(tid, it.id, now).run();
     return json({ ok: true, priceKop: price, feeKop: fee, quoteAt: pt.at });
   }
+  // ---------- Индексы рынка ----------
+  const indexSeries = async (cat: string) => (await d.prepare('SELECT day, value_milli AS v, n, basket, coverage_bp AS cov, incomplete FROM index_points WHERE cat = ? ORDER BY day').bind(cat).all<{ day: string; v: number; n: number; basket: number; cov: number; incomplete: number }>()).results;
+  if (path === 'indices' && method === 'GET') {
+    const out = [];
+    for (const cat of Object.keys(CAT_RU)) {
+      const s = await indexSeries(cat);
+      const last = s[s.length - 1] ?? null;
+      const ago = (days: number) => (last ? s.filter((x) => Date.parse(x.day) <= Date.parse(last.day) - days * 86400000).pop() ?? null : null);
+      const ch = (p: { v: number } | null) => (last && p ? Math.round(((last.v - p.v) / p.v) * 10000) : null);
+      out.push({ cat, name: CAT_RU[cat], points: s.map((x) => ({ day: x.day, v: x.v / 1000, incomplete: !!x.incomplete })), last: last ? { day: last.day, value: last.v / 1000, n: last.n, basket: last.basket, coverageBp: last.cov, incomplete: !!last.incomplete } : null,
+        change: { d7: ch(ago(7)), d30: ch(ago(30)), d90: ch(ago(90)) } });
+    }
+    return json({ ok: true, base: '2026-11-13', method: 'Фиксированная корзина на 13.11.2026: все предметы категории с ценой CSFloat от $1 в этот день. Один источник (CSFloat, самое дешёвое объявление). Значение = 100 × геометрическое среднее отношений сегодняшней цены к базовой. Состав не меняется задним числом. Покрытие меньше 70% — точка помечается неполной.', indices: out, collections: null });
+  }
+  // ---------- Радар аномалий ----------
+  if (path === 'anomalies' && method === 'GET') {
+    const days = Math.max(1, Math.min(14, Number(url(c).searchParams.get('days')) || 7));
+    const since = new Date((now - days * 86400) * 1000).toISOString().slice(0, 10);
+    const mutes = new Set((await d.prepare('SELECT pattern FROM anomaly_mutes WHERE telegram_id = ?').bind(tid).all<{ pattern: string }>()).results.map((x) => x.pattern));
+    const rows = (await d.prepare('SELECT * FROM anomaly_events WHERE day >= ? ORDER BY day DESC, ABS(change_bp) DESC LIMIT 200').bind(since).all<{ key: string; day: string; item: string; kind: string; change_bp: number; z_milli: number | null; confirmed: number; markets: number; price_cents: number | null; med_cents: number | null; obs: number | null }>()).results
+      .filter((r) => !mutes.has(baseName(r.item)));
+    const usd = (await db.loadLatestFx(d)).get('USD') ?? null;
+    const imgs = await c.imagesFor(d, rows.slice(0, 80).map((r) => r.item));
+    return json({ ok: true, lastDay: (await getMeta(d, 'v2_market_day')) ?? null, muted: mutes.size, events: rows.slice(0, 80).map((r) => ({ key: r.key, day: r.day, item: r.item, kind: r.kind, changeBp: r.change_bp, z: r.z_milli == null ? null : r.z_milli / 1000, confirmed: !!r.confirmed, markets: r.markets, obs: r.obs,
+      priceKop: r.price_cents && usd ? toKop(r.price_cents, 'USD', usd) : null, medKop: r.med_cents && usd ? toKop(r.med_cents, 'USD', usd) : null, img: imgs.get(r.item) ?? null })) });
+  }
+  if (path === 'anomalies/mute' && method === 'POST') {
+    const item = typeof body.item === 'string' ? baseName(body.item.slice(0, 200)) : '';
+    if (item.length < 3) return bad('bad_item');
+    const n = (await d.prepare('SELECT COUNT(*) AS n FROM anomaly_mutes WHERE telegram_id = ?').bind(tid).first<{ n: number }>())?.n ?? 0;
+    if (n >= 200) return bad('Слишком много отключённых');
+    if (body.undo === true) await d.prepare('DELETE FROM anomaly_mutes WHERE telegram_id = ? AND pattern = ?').bind(tid, item).run();
+    else await d.prepare('INSERT OR IGNORE INTO anomaly_mutes (telegram_id, pattern, created_at) VALUES (?, ?, ?)').bind(tid, item, now).run();
+    return json({ ok: true, pattern: item });
+  }
+  // ---------- Влияние обновлений CS2 ----------
+  if (path === 'market-impact' && method === 'GET') {
+    const news = (await d.prepare(`SELECT gid, title, title_ru, url, published_at, importance, summary_ru FROM news WHERE source = 'valve' AND published_at >= ? ORDER BY published_at DESC LIMIT 20`).bind(now - 90 * 86400)
+      .all<{ gid: string; title: string; title_ru: string | null; url: string; published_at: number; importance: number | null; summary_ru: string | null }>()).results;
+    const series: Record<string, { day: string; v: number }[]> = {};
+    for (const cat of Object.keys(CAT_RU)) series[cat] = (await indexSeries(cat)).map((x) => ({ day: x.day, v: x.v }));
+    const at = (cat: string, dayStr: string) => series[cat]!.find((x) => x.day === dayStr) ?? null;
+    const dstr = (t: number) => new Date(t * 1000).toISOString().slice(0, 10);
+    return json({ ok: true, updates: news.map((n) => {
+      const before = dstr(n.published_at - 86400), d1 = dstr(n.published_at + 86400), d7 = dstr(n.published_at + 7 * 86400);
+      const impact = Object.keys(CAT_RU).map((cat) => {
+        const b = at(cat, before), a1 = at(cat, d1), a7 = at(cat, d7);
+        return { cat, name: CAT_RU[cat], d1: b && a1 ? Math.round(((a1.v - b.v) / b.v) * 10000) : null, d7: b && a7 ? Math.round(((a7.v - b.v) / b.v) * 10000) : null };
+      });
+      const lines = (newsRuLines({ ...n, snippet: null, source: 'valve' } as unknown as NewsItem) ?? []).slice(0, 6).map((x) => x.replace(/<[^>]+>/g, ''));
+      return { id: n.gid, title: n.title_ru || n.title, original: n.title, url: n.url, at: n.published_at, importance: n.importance, lines, impact, covered: impact.some((x) => x.d1 != null) };
+    }) });
+  }
+  // ---------- Машина времени ----------
+  if (path === 'backtests' && method === 'POST') {
+    const cat = typeof body.cat === 'string' && body.cat in CAT_RU ? body.cat : null;
+    if (!cat) return bad('Выбери категорию');
+    const p = { dropPct: clamp(body.dropPct, 1, 50, 5), takePct: clamp(body.takePct, 1, 100, 5), holdDays: clamp(body.holdDays, 1, 60, 7), lookDays: clamp(body.lookDays, 3, 30, 7), sellFeeBp: body.fee === 'steam' ? 1500 : body.fee === 'none' ? 0 : 500 };
+    const pts: IndexPt[] = (await indexSeries(cat)).filter((x) => !x.incomplete).map((x) => ({ day: x.day, value: x.v / 1000 }));
+    const r = runTimeMachine(pts, p);
+    if (!r) return json({ ok: true, result: null, points: pts.length, need: 7 });
+    return json({ ok: true, cat, name: CAT_RU[cat], params: p, result: r });
+  }
   return null;
 }
+const clamp = (v: unknown, lo: number, hi: number, def: number): number => { const n = Number(v); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : def; };
+const baseName = (n: string): string => n.replace(/\s\((Factory New|Minimal Wear|Field-Tested|Well-Worn|Battle-Scarred)\)$/, '').replace(/^StatTrak™ |^Souvenir /, '').trim();
+const url = (c: V2Ctx): URL => new URL('https://x/?' + (c.query ?? ''));

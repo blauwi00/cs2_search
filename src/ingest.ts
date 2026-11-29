@@ -19,6 +19,7 @@ import { sanitizeAssets, type AssetDetail } from './core/inspect.ts';
 import { ideasToTrack, checkStmts, cleanSnippet, newsImage, CHECK_AFTER, type IdeaRow } from './core/insights.ts';
 import { setMetaStmt, getMeta } from './core/channel.ts';
 import { parseMarketWeek } from './core/marketweek.ts';
+import { parseIndexPoints, parseAnomalies } from './core/v2data.ts';
 import { parseMajorPo, mergePo, type PoMap } from './core/major.ts';
 import { parseSteamLive, steamLiveStmts, steamLiveFor, ruNamesStmts, rebuildRuLines } from './core/steamlive.ts';
 import { TelegramClient } from './telegram/api.ts';
@@ -118,6 +119,7 @@ export async function handleIngest(req: Request, env: Env, now: number, rawDb?: 
       // Записи в D1 за сегодня по источникам (выборочный учёт, ≈). Бесплатный лимит — 100 000 строк в сутки.
       writes: Object.fromEntries(Object.entries(await db.counters(d, now)).filter(([k]) => k.startsWith('w:'))),
       collVol: await (async () => { try { const c = await loadCollections(d); const t = collVolTasks(c.stats, c.vols, now, await collCurrencies(d), await loadReq(d)); await popReq(d, t); return t.map((x) => ({ ...x, id: STEAM_CURRENCY_ID[x.code] })); } catch { return []; } })(),
+      needV2Market: (await getMeta(d, 'v2_market_day')) !== new Date(now * 1000).toISOString().slice(0, 10),
       needMarketDay: await (async () => { try { return now - (Number(JSON.parse((await getMeta(d, 'market_day')) ?? '{}').at) || 0) >= 3300; } catch { return true; } })(),
       needMarketWeek: await (async () => { try { return (JSON.parse((await getMeta(d, 'market_week')) ?? '{}').to ?? '') !== new Date(now * 1000).toISOString().slice(0, 10); } catch { return true; } })(),
       needCaseEv: await (async () => { try { return now - (JSON.parse((await getMeta(d, 'case_ev')) ?? '{}').at ?? 0) > 20 * 3600; } catch { return true; } })(),
@@ -490,6 +492,18 @@ export async function handleIngest(req: Request, env: Env, now: number, rawDb?: 
         await setMetaStmt(d, 'collections_vol', JSON.stringify({ ...cur.vols, ...fresh })).run();
       }
       result.stored = Object.keys(fresh).length;
+    } else if (body.kind === 'v2_market') {
+      // Ценолов 2.0: точки индексов (фиксированная корзина) и события радара (считает сборщик по архиву).
+      const b = body as unknown as { day?: unknown; indices?: unknown; anomalies?: unknown; baskets?: unknown };
+      const day = typeof b.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(b.day) ? b.day : null;
+      if (!day) return json({ ok: false, error: 'bad_day' }, 400);
+      const stmts = parseIndexPoints(b.indices).map((p) => d.prepare(`INSERT INTO index_points (cat, day, value_milli, n, basket, coverage_bp, incomplete) VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(cat, day) DO UPDATE SET value_milli = excluded.value_milli, n = excluded.n, basket = excluded.basket, coverage_bp = excluded.coverage_bp, incomplete = excluded.incomplete`).bind(p.cat, p.day, p.valueMilli, p.n, p.basket, p.coverageBp, p.incomplete ? 1 : 0));
+      for (const a of parseAnomalies(b.anomalies)) stmts.push(d.prepare(`INSERT OR IGNORE INTO anomaly_events (key, day, item, kind, change_bp, z_milli, confirmed, markets, price_cents, med_cents, obs, created_at) VALUES (?, ?, ?, 'price', ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .bind(a.key, a.day, a.item, a.changeBp, a.zMilli, a.confirmed ? 1 : 0, a.markets, a.priceCents, a.medCents, a.obs, now));
+      stmts.push(setMetaStmt(d, 'v2_market_day', day), setMetaStmt(d, 'v2_baskets', JSON.stringify(b.baskets ?? {})));
+      for (let i = 0; i < stmts.length; i += 90) await d.batch(stmts.slice(i, i + 90));
+      result.stored = stmts.length - 2;
     } else if (body.kind === 'market_day') {
       // Срочное: текущие цены площадок против вчерашнего снимка архива (сборщик, раз в час).
       const w = parseMarketWeek(body as unknown as Record<string, unknown>);

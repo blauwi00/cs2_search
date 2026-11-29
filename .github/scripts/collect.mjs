@@ -247,8 +247,10 @@ try {
         const res = await fetch(`https://steamcommunity.com/market/priceoverview/?${q}`, { headers: { 'User-Agent': UA } });
         steamReq++;
         if (res.status === 429) { steamLimited = true; console.log('Steam 429 при ценах мейджора — стоп'); break; }
-        if (res.ok) { const b = await readJson(res); if (b?.success && b.lowest_price) got.push({ name, lowest_price: b.lowest_price, volume: b.volume ?? null }); }
-      } catch { /* пропускаем предмет */ }
+        const b = res.ok ? await readJson(res) : null;
+        if (b?.success && b.lowest_price) got.push({ name, lowest_price: b.lowest_price, volume: b.volume ?? null });
+        console.log(`Мейджор | ${name} | HTTP ${res.status} | ${b ? (b.success ? (b.lowest_price ?? 'нет объявлений') : 'success=false') : '—'}`);
+      } catch (e) { console.log(`Мейджор | ${name} | ошибка ${String(e.message).slice(0, 60)}`); }
       await sleep(STEAM_GAP_MS);
     }
     if (got.length) console.log('Мейджор:', await toWorker('/ingest', { kind: 'major_po', fetchedAt: now(), items: got }));

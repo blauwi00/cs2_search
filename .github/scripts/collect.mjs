@@ -260,7 +260,7 @@ try {
     if (got.length) console.log('Мейджор:', await toWorker('/ingest', { kind: 'major_po', fetchedAt: now(), items: got }));
   }
   // «Окупается ли кейс» — раз в сутки (по запросу Worker): состав кейсов из открытого набора ByMykel/CSGO-API.
-  if (needCaseEv && !HOME) {
+  if (false && needCaseEv && !HOME) { // «Окупается ли кейс» считался по средним CSGO Trader — отключено 29.11.2026
     try {
       const base = 'https://raw.githubusercontent.com/ByMykel/CSGO-API/main/public/api/en/';
       const [crates, skins] = await Promise.all(['crates.json', 'skins.json'].map(async (f) => {
@@ -345,7 +345,8 @@ for (const s of inventorySync) {
           const named = (list, names) => list.map((x) => ({ name: names.get(String(x.id)) ?? null, wear: x.wear, pattern: x.pattern })).filter((x) => x.name);
           const st = cert ? named(cert.stickers, stickerNames) : [];
           const ch = cert ? named(cert.charms, charmNames) : [];
-          const usd = (n) => { const v = steamAvg.get(n); return v ? (v.d7 ?? v.d30 ?? v.d1 ?? null) : null; };
+          // Цена наклеек/брелков — самое дешёвое объявление Skinport в долларах (средние CSGO Trader больше не используем).
+          const usd = (n) => { const e = allItems.find((x) => x?.market_hash_name === n); return e?.min_price > 0 && fx.EUR && fx.USD ? Math.round(e.min_price * (fx.EUR / fx.USD) * 100) / 100 : null; };
           c.assets.push({
             id: String(a.assetid), float: Number.isFinite(fl) ? fl : null, seed: g(1)?.int_value != null ? Number(g(1).int_value) : cert?.seed ?? null,
             phase, stickers: st.map((x) => ({ name: x.name, wear: x.wear ?? 0, usd: usd(x.name) })), charms: ch.map((x) => ({ name: x.name, pattern: x.pattern ?? null, usd: usd(x.name) })),
@@ -374,7 +375,7 @@ for (const s of inventorySync) {
     console.log('  →', status, invDiag, await toWorker('/ingest', { ...base, steamId: id, status, diag: status === 'ok' ? `получено ${list.length} предм.` : invDiag, items: status === 'ok' ? list : [] }));
     if (status === 'rate_limited') break;
     // Средние цены Steam для предметов инвентаря — сразу, из уже скачанного прайса.
-    if (status === 'ok' && steamAvg.size) {
+    if (false) { // средние CSGO Trader для инвентаря больше не отправляем (29.11.2026)
       const send = list.map((x) => ({ name: x.name, ...(steamAvg.get(x.name) ?? { d1: null, d7: null, d30: null, d90: null }) }));
       for (let i = 0; i < send.length; i += 400) await toWorker('/ingest', { kind: 'steam_avg', fetchedAt: now(), items: send.slice(i, i + 400) });
     }

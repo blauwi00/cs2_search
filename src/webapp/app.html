@@ -1375,7 +1375,7 @@ function itemSheet(id, days) {
     var bt = r.backtest;
     if (bt.decisions >= 3) more += '<div class="sec">Проверка подсказок на истории</div><div class="card">' + kv('Сигнал был бы', bt.signals + ' раз') + kv('Выгода сохранилась через 24 ч', bt.held) + kv('Стала убытком', bt.reversed) + '</div>';
     more += '<div class="note">Линия — цена в Steam, пунктир — средняя за 7 дней: ниже пунктира — дешевле обычного. «≈» — пересчёт из долларов по курсу.</div>';
-    h += '<details class="more"><summary><span class="chev">›</span> Подробнее: средние цены, ликвидность</summary>' + more + '</details>';
+    h += '<details class="more"><summary><span class="chev">›</span> Подробнее: площадки, ликвидность</summary>' + more + '</details>';
     h += '<div class="btns"><button class="btn sec2" id="i-steam">Steam Market</button>' + (r.links.skinport ? '<button class="btn sec2" id="i-sp">Skinport</button>' : '') + '</div>';
     if (r.watchId) {
       h += '<label class="f"><span>🎯 Уведомить, когда в Steam будет не дороже (' + CUR.sign + ')</span><input id="tg" inputmode="decimal" placeholder="например 120" value="' + (r.targetKop ? units(r.targetKop) : '') + '"></label>';
@@ -1540,7 +1540,7 @@ function steamBlock(st) {
         '<div class="r"><div class="big">' + (x.priceKop ? (x.live ? '' : '≈ ') + siteMoney(x.priceKop, 'steam', true) : '<span class="mut" style="font-size:12px;font-weight:500">нет актуальных<br>данных</span>') + '</div><div style="margin-top:3px">' + (x.advice ? actPill(x.advice) : '') + '</div></div></div>';
     }).join('');
     if (st.items.length > 60) h += '<div class="note">Показаны 60 самых дорогих из ' + st.items.length + '.</div>';
-    h += '<details class="more"><summary><span class="chev">›</span> Как считаются цены</summary><div class="note">«≈» — средняя цена продаж в Steam за последние дни (история, не текущее объявление).' + (st.noDataCount ? ' Без актуальных данных: ' + st.noDataCount + ' — в сумму не входят.' : '') + ' Нажми на предмет — цены подробно и за сколько выставить.</div></details>';
+    h += '<details class="more"><summary><span class="chev">›</span> Как считаются цены</summary><div class="note">«≈» — цена объявлений на площадках (CSFloat, Buff163, Skinport, Waxpeer), если живой цены Steam нет.' + (st.noDataCount ? ' Без актуальных данных: ' + st.noDataCount + ' — в сумму не входят.' : '') + ' Нажми на предмет — цены подробно и за сколько выставить.</div></details>';
   } else if (!st.pending && st.status === 'ok' && !(st.locked && st.locked.length)) h += '<div class="card mut">В инвентаре CS2 нет предметов.</div>';
   h += lockedHtml(st.locked || []);
   return h;
@@ -1753,7 +1753,7 @@ function assetDetails(x) {
     if (a.stickersKop) rows += kv('Наклейки и брелки вместе', '≈ ' + uahShort(a.stickersKop) + '<div class="mut" style="font-size:12px;font-weight:400;white-space:normal">цены отдельных наклеек; к цене предмета не прибавляется — нет подтверждённых продаж с ними</div>');
     h += '<div class="card">' + (ds.length > 1 ? '<div class="mut" style="font-size:12px;margin-bottom:4px">#' + (i + 1) + '</div>' : '') + (rows || '<span class="mut">Нет данных</span>') + '</div>';
   });
-  if (ds.some(function (a) { return a.stickers.length || a.charms.length; })) h += '<div class="note">Цена наклеек — отдельно, по их средней цене в Steam. К цене скина они обычно добавляют немного (часто 0–10% своей стоимости); дорогие и редкие — больше. Потёртые наклейки ценятся меньше.</div>';
+  if (ds.some(function (a) { return a.stickers.length || a.charms.length; })) h += '<div class="note">Цена наклеек — отдельно, по самому дешёвому объявлению Skinport. К цене скина они обычно добавляют немного (часто 0–10% своей стоимости); дорогие и редкие — больше. Потёртые наклейки ценятся меньше.</div>';
   if (ds.some(function (a) { return a.phase; })) h += '<div class="note">Цена фазы — самое дешёвое объявление этой фазы на CSFloat (открытый прайс). В Steam у Doppler одна цена на все фазы, поэтому для Ruby/Sapphire/Black Pearl/Emerald она сильно занижена.</div>';
   return h;
 }
@@ -2384,7 +2384,7 @@ function drawInvCard(st, withImgs) {
   c.fillStyle = 'rgba(62,224,143,.12)'; rrect(c, 60, fy, W - 120, 230, 40); c.fill();
   c.fillStyle = '#f1f3f5'; F('800', 54); c.fillText('А сколько стоит твой?', 110, fy + 95);
   c.fillStyle = A; F('700', 44); c.fillText(st.bot ? '@' + st.bot + ' — бесплатно' : 'Бот «Ценолов» в Telegram', 110, fy + 170);
-  c.fillStyle = '#5c636e'; F('500', 28); c.fillText('Оценка по средним продажам в Steam. Не финансовый совет.', 80, H - 50);
+  c.fillStyle = '#5c636e'; F('500', 28); c.fillText('Оценка по живым ценам Steam и площадок. Не финансовый совет.', 80, H - 50);
   return cv;
 }
 function plural(n, a, b, c) { var m = n % 10, h = n % 100; return m === 1 && h !== 11 ? a : m >= 2 && m <= 4 && (h < 12 || h > 14) ? b : c; }
@@ -2525,7 +2525,7 @@ function collections() {
     }).sort(function (a, b) { return rank(a) - rank(b) || (b.m7 == null ? -999 : b.m7) - (a.m7 == null ? -999 : a.m7); });
     if (f === 'all' || f === 'cases') list = list.filter(function (c, i) { return rank(c) < 3 || i < 40; });
     h += list.length ? list.map(collCard).join('') : '<div class="card mut" style="font-size:14px">' + (f === 'sig' ? 'Сигналов ротации сейчас нет: ни у одной коллекции заметная доля скинов не подорожала разом.' : 'Здесь пока пусто.') + '</div>';
-    h += '<div class="note">Справка, а не совет покупать. Цены: средние продажи Steam' + (r.at ? ', обновлено ' + ago(r.at) : '') + '. Статусы «В дропе» и «Убрана» собраны вручную по обзорам: Valve о них не пишет.</div>';
+    h += '<div class="note">Справка, а не совет покупать. Цена кейса — живая цена Steam в твоей валюте. Статусы «В дропе» и «Убрана» собраны вручную по обзорам: Valve о них не пишет.</div>';
     view.innerHTML = h;
     bindRecSwitch();
     Array.prototype.forEach.call(document.querySelectorAll('[data-open]'), function (b) { b.onclick = function () { haptic(); openByName(b.getAttribute('data-open')); }; });
@@ -2818,7 +2818,7 @@ function personSheet(id) {
     else if (!c.inventory.items.length) h += '<div class="card mut">' + (p.invStatus === 'private' || p.invStatus === 'blocked' ? 'Инвентарь закрыт.' : 'Пока пусто.') + '</div>';
     else {
       h += '<div class="card" style="padding:2px 14px">' + c.inventory.items.map(function (x) { return kv(esc(x.name) + ' <span class="mut">×' + x.qty + '</span>', x.marketable ? (x.kop ? '≈ ' + uahShort(x.kop * x.qty) : '<span class="mut">нет цены</span>') : '<span class="mut">нельзя продать</span>'); }).join('') + '</div>';
-      h += '<div class="note">Итого ≈ ' + uahShort(c.inventory.totalKop) + (c.inventory.noPrice ? ' (без цены: ' + c.inventory.noPrice + ')' : '') + '. Оценка по средним продажам в Steam. Показаны самые дорогие до 40 позиций' + (c.invSyncedAt ? ', обновлено ' + ago(c.invSyncedAt) : '') + '.</div>';
+      h += '<div class="note">Итого ≈ ' + uahShort(c.inventory.totalKop) + (c.inventory.noPrice ? ' (без цены: ' + c.inventory.noPrice + ')' : '') + '. Оценка по ценам площадок. Показаны самые дорогие до 40 позиций' + (c.invSyncedAt ? ', обновлено ' + ago(c.invSyncedAt) : '') + '.</div>';
     }
     h += '<div class="sec">Следит</div>';
     h += c.watch.length ? '<div class="card" style="padding:2px 14px">' + c.watch.map(function (w) { return kv(esc(w.name), w.target ? 'цель ' + uahShort(w.target) : '<span class="mut">без цели</span>'); }).join('') + '</div>' : '<div class="card mut">Список пуст.</div>';

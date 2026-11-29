@@ -419,6 +419,11 @@ html.gold body{background:#070707}
 .v2tag{font-size:11px;font-weight:600;color:var(--amber);border:1px solid currentColor;border-radius:6px;padding:1px 6px;margin-left:4px;white-space:nowrap}
 :root{--violet:#8b6cff}.v2vio{color:var(--violet)}.v2virt{border:1px solid color-mix(in srgb,var(--violet) 45%,transparent)}.v2vbtn{background:var(--violet)!important;color:#fff!important}
 @media (prefers-reduced-motion:reduce){.v2node{animation:none}}
+
+.v2ax{display:flex;justify-content:space-between;font-size:11px;color:var(--hint);margin-bottom:6px}
+.v2dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--amber);margin-right:6px;vertical-align:1px}.v2dot.on{animation:v2pulse .65s ease-out 1}
+@keyframes v2pulse{0%{box-shadow:0 0 0 0 rgba(242,169,59,.6)}100%{box-shadow:0 0 0 10px rgba(242,169,59,0)}}
+@media (prefers-reduced-motion:reduce){.v2dot.on{animation:none}}
 </style>
 </head>
 <body>
@@ -3027,13 +3032,18 @@ function toolsSheet() {
   var tile = function (id, ic, n, d) { return '<button class="v2tile" id="' + id + '">' + v2icon(ic) + '<b>' + n + '</b><small>' + d + '</small></button>'; };
   sheet(v2head('Инструменты', 'Расчёты на реальных ценах бота') +
     '<div class="sec">Мои деньги</div><div class="v2grid">' + tile('t-goal', 'goal', 'Моя цель', 'Накопление на скин') + tile('t-routes', 'routes', 'Цепочки', 'Маршруты сделок') + tile('t-opt', 'inv', 'Оптимизатор', 'Чистая выручка') + '</div>' +
-    '<div class="sec">Лаборатория</div><div class="v2grid">' + tile('t-paper', 'paper', 'Симулятор', 'Виртуальный счёт') + tile('t-audit', 'audit', 'Аудит сделки', 'Посчитать до покупки') + '</div>' +
-    '<div class="note">Инструменты только считают: бот ничего не покупает и не продаёт сам. Остальные инструменты добавим, когда для них будет достаточно настоящих данных.</div>');
+    '<div class="sec">Рынок</div><div class="v2grid">' + tile('t-radar', 'radar', 'Радар', 'Необычные изменения') + tile('t-idx', 'idx', 'Индексы', 'Динамика категорий') + tile('t-news', 'news', 'Обновления', 'Патчи и рынок') + '</div>' +
+    '<div class="sec">Лаборатория</div><div class="v2grid">' + tile('t-paper', 'paper', 'Симулятор', 'Виртуальный счёт') + tile('t-tm', 'tm', 'Машина времени', 'Проверка стратегии') + tile('t-audit', 'audit', 'Аудит сделки', 'Посчитать до покупки') + '</div>' +
+    '<div class="note">Инструменты только считают: бот ничего не покупает и не продаёт сам. Там, где данных пока мало, экран так и скажет — без выдуманных чисел.</div>');
   $('#t-goal').onclick = function () { haptic(); goalsSheet(); };
   $('#t-audit').onclick = function () { haptic(); auditSheet(); };
   $('#t-routes').onclick = function () { haptic(); routesSheet(); };
   $('#t-opt').onclick = function () { haptic(); optimizeSheet(); };
   $('#t-paper').onclick = function () { haptic(); paperSheet(); };
+  $('#t-radar').onclick = function () { haptic(); radarSheet(); };
+  $('#t-idx').onclick = function () { haptic(); indicesSheet(); };
+  $('#t-news').onclick = function () { haptic(); impactSheet(); };
+  $('#t-tm').onclick = function () { haptic(); timeSheet(); };
 }
 // ---------- Моя цель ----------
 function goalsSheet() {
@@ -3364,9 +3374,139 @@ function paperTrade(side, pos) {
     }).catch(function (e) { $('#pt-ok').disabled = false; toast(e.message); });
   };
 }
+// ---------- Ценолов 2.0, этап C: индексы, радар, обновления, машина времени ----------
+V2I.radar = '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><path d="M12 12l7-7"/><circle cx="16" cy="9" r="1"/>';
+V2I.idx = '<path d="M3 20h18M5 17V9m5 8V5m5 12v-6m5 6V3"/>';
+V2I.news = '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/>';
+V2I.tm = '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l4 2M3 3v6h6"/>';
+function v2line(vals, color, labels) {
+  if (!vals || vals.length < 2) return '<div class="mut" style="font-size:12px;padding:10px 0">Мало точек для графика</div>';
+  var min = Math.min.apply(null, vals), max = Math.max.apply(null, vals); if (max === min) { max += 1; min -= 1; }
+  var d = vals.map(function (v, i) { return (i ? 'L' : 'M') + (i * 300 / (vals.length - 1)).toFixed(1) + ' ' + (95 - (v - min) / (max - min) * 85).toFixed(1); }).join(' ');
+  return '<svg class="v2plot" viewBox="0 0 300 100" preserveAspectRatio="none" role="img" aria-label="График"><path d="M0 50H300" stroke="var(--sep)" stroke-dasharray="3 5" fill="none"/><path class="ln" d="' + d + '" fill="none" stroke="' + (color || 'var(--accent)') + '" stroke-width="2.5" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round"/></svg>' +
+    (labels ? '<div class="v2ax"><span>' + labels[0] + '</span><span>' + labels[1] + '</span></div>' : '');
+}
+function v2reveal() {
+  if (RM) return;
+  Array.prototype.forEach.call(document.querySelectorAll('#sc .v2plot .ln'), function (p) { var L = 700; p.style.transition = 'none'; p.style.strokeDasharray = L; p.style.strokeDashoffset = L; requestAnimationFrame(function () { requestAnimationFrame(function () { p.style.transition = 'stroke-dashoffset .4s ease-out'; p.style.strokeDashoffset = 0; }); }); });
+}
+function v2ch(bp) { return bp == null ? '<span class="mut">нет данных</span>' : '<span class="' + (bp > 0 ? 'pos' : bp < 0 ? 'neg' : '') + '">' + v2pct(bp) + '</span>'; }
+function dmy(day) { return day ? day.slice(8, 10) + '.' + day.slice(5, 7) : ''; }
+// ---------- Индексы ----------
+function indicesSheet() {
+  sheet(v2head('Индексы рынка', 'База 100 = 13.11.2026', true) + '<div class="skel" style="height:220px"></div>');
+  v2wireBack(toolsSheet);
+  api('indices').then(function (r) {
+    var per = 'all';
+    var draw = function () {
+      var h = v2head('Индексы рынка', 'База 100 = ' + dmy(r.base) + '.2026', true) + '<div class="seg" id="ix-p"><button data-p="7">7 дней</button><button data-p="30">30 дней</button><button data-p="all" class="on">Всё время</button></div>';
+      var has = r.indices.filter(function (x) { return x.last; });
+      if (!has.length) h += '<div class="card v2empty">' + v2icon('idx') + '<div><b>Индексы ещё считаются</b><div class="mut" style="font-size:13px">Сборщик пересчитывает их раз в сутки по архиву цен площадок. Первые точки появятся после ближайшего прохода.</div></div></div>';
+      h += has.map(function (x) {
+        var pts = x.points; if (per !== 'all') pts = pts.slice(-(+per + 1));
+        return '<div class="card"><div class="eyebrow">Индекс · ' + esc(x.name) + '</div><div style="display:flex;align-items:baseline;gap:10px"><div class="v2num">' + String(x.last.value.toFixed(1)).replace('.', ',') + '</div>' +
+          (x.change.d7 != null ? '<div>' + v2ch(x.change.d7) + ' <span class="mut" style="font-size:12px">за 7 дн</span></div>' : '') + '</div>' +
+          v2line(pts.map(function (p) { return p.v; }), x.change.d7 != null && x.change.d7 < 0 ? 'var(--red)' : 'var(--green)', [dmy(pts[0] && pts[0].day), dmy(x.last.day)]) +
+          '<div class="mut" style="font-size:12px">' + x.last.n + ' из ' + x.last.basket + ' предметов корзины · покрытие ' + Math.round(x.last.coverageBp / 100) + '%' + (x.last.incomplete ? ' · <span class="neg">неполные данные</span>' : '') + (x.change.d30 == null ? ' · 30/90 дней: истории пока мало' : '') + '</div></div>';
+      }).join('');
+      h += '<div class="card mut" style="font-size:13px">Коллекции: индекс не считаем — нет надёжного состава коллекций с ценами по дням.</div>';
+      h += '<div class="btns"><button class="btn sec2" id="ix-m">Методика</button><button class="btn sec2" id="ix-c">Сравнить</button></div>';
+      sheet(h); v2wireBack(toolsSheet); v2reveal();
+      Array.prototype.forEach.call(document.querySelectorAll('#ix-p button'), function (b) { b.classList.toggle('on', b.getAttribute('data-p') === per); b.onclick = function () { haptic(); per = b.getAttribute('data-p'); draw(); }; });
+      $('#ix-m').onclick = function () { haptic(); sheet(v2head('Методика индекса', '', true) + '<div class="card" style="font-size:14px;line-height:1.5">' + esc(r.method) + '</div><div class="note">Индекс показывает общее движение цен объявлений категории, а не цену конкретного предмета. Это не прогноз.</div>'); v2wireBack(indicesSheet); };
+      $('#ix-c').onclick = function () {
+        haptic();
+        sheet(v2head('Сравнение категорий', 'Изменение с ' + dmy(r.base), true) + '<div class="card" style="padding:4px 12px">' + has.slice().sort(function (a, b) { return a.last.value - b.last.value; }).map(function (x) { return kv(esc(x.name), v2ch(Math.round((x.last.value - 100) * 100)) + ' <span class="mut" style="font-size:12px">7 дн: </span>' + v2ch(x.change.d7)); }).join('') + '</div>');
+        v2wireBack(indicesSheet);
+      };
+    };
+    draw();
+  }).catch(function (e) { toast(e.message); toolsSheet(); });
+}
+// ---------- Радар ----------
+function radarSheet() {
+  var st = { days: 7, only: false };
+  var load = function () {
+    sheet(v2head('Радар рынка', 'Необычные изменения цен', true) + '<div class="skel" style="height:180px"></div>');
+    v2wireBack(toolsSheet);
+    api('anomalies?days=' + st.days).then(function (r) {
+      var ev = r.events.filter(function (e) { return !st.only || e.confirmed; });
+      var h = v2head('Радар рынка', 'Необычные изменения цен', true) +
+        '<div class="seg" id="ra-d"><button data-d="1">Сутки</button><button data-d="7">7 дней</button><button data-d="14">14 дней</button></div>' +
+        '<div class="seg" id="ra-c" style="margin-top:8px"><button data-c="0">Все</button><button data-c="1">Только подтверждённые</button></div>' +
+        '<div class="mut" style="font-size:12px;margin:8px 2px">' + (r.lastDay ? 'Проверено по архиву за ' + dmy(r.lastDay) : 'Радар ещё не запускался') + ' · категория: цена' + (r.muted ? ' · скрыто похожих: ' + r.muted : '') + '</div>';
+      if (!ev.length) h += '<div class="card v2empty">' + v2icon('radar') + '<div><b>Необычных изменений нет</b><div class="mut" style="font-size:13px">Радар отмечает изменение цены от 15%, сильно выбивающееся из последних 7 дней.</div></div></div>';
+      h += ev.map(function (e, i) {
+        var nm = splitName(e.item);
+        return '<div class="card"><div class="v2gh">' + pic(e.img, '') + '<div class="m"><div class="n"><span class="v2dot' + (i === 0 && !RM ? ' on' : '') + '"></span>' + (e.confirmed ? 'Необычное изменение' : 'Необычное изменение · низкая уверенность') + '</div><div class="d">' + esc(nm.base) + (nm.wear ? ' · ' + esc(nm.wear) : '') + ' · ' + dmy(e.day) + '</div></div></div>' +
+          '<div class="v2num ' + (e.changeBp > 0 ? 'pos' : 'neg') + '" style="font-size:26px">' + v2pct(e.changeBp) + '</div><div class="mut" style="font-size:12px">' + (e.priceKop ? 'Сейчас ~' + uahShort(e.priceKop) + ', обычно ~' + uahShort(e.medKop) : '') + ' · медиана площадок</div>' +
+          '<div class="btns"><button class="btn sec2" data-ry="' + i + '">Почему сигнал?</button><button class="btn sec2" data-rw="' + i + '">Следить</button></div>' +
+          '<div class="btns"><button class="btn sec2" data-rm="' + i + '">Отключить похожие</button><button class="btn sec2" data-ro="' + i + '">К предмету</button></div></div>';
+      }).join('');
+      h += '<div class="note">«Необычное» — значит сильно отличается от последних дней. Это не доказательство манипуляции и не совет покупать.</div>';
+      sheet(h); v2wireBack(toolsSheet);
+      Array.prototype.forEach.call(document.querySelectorAll('#ra-d button'), function (b) { b.classList.toggle('on', +b.getAttribute('data-d') === st.days); b.onclick = function () { haptic(); st.days = +b.getAttribute('data-d'); load(); }; });
+      Array.prototype.forEach.call(document.querySelectorAll('#ra-c button'), function (b) { b.classList.toggle('on', (b.getAttribute('data-c') === '1') === st.only); b.onclick = function () { haptic(); st.only = b.getAttribute('data-c') === '1'; load(); }; });
+      var at = function (el, a) { return ev[+el.getAttribute(a)]; };
+      Array.prototype.forEach.call(document.querySelectorAll('[data-ry]'), function (b) { b.onclick = function () {
+        haptic(); var e = at(b, 'data-ry');
+        sheet(v2head('Почему сигнал?', splitName(e.item).base, true) + '<div class="card" style="padding:4px 12px">' + kv('Изменение к медиане 7 дней', v2pct(e.changeBp)) + (e.priceKop ? kv('Цена сейчас (медиана площадок)', uah(e.priceKop)) + kv('Обычная цена (медиана 7 дней)', uah(e.medKop)) : '') +
+          kv('Насколько выбивается', e.z == null ? 'цена раньше не менялась' : 'в ' + String(e.z).replace('.', ',') + ' раз сильнее обычного разброса') + kv('Дней истории', e.obs || '—') + kv('Площадок в ту же сторону', e.markets) + '</div>' +
+          '<div class="note">' + (e.confirmed ? 'Подтверждено: минимум две площадки сдвинулись в ту же сторону на 10%+.' : 'Низкая уверенность: сдвиг виден в медиане, но площадки не согласны между собой — может быть единичное объявление.') + ' Цены — объявления, а не сделки; объём продаж радар пока не видит.</div>');
+        v2wireBack(radarSheet);
+      }; });
+      Array.prototype.forEach.call(document.querySelectorAll('[data-rw]'), function (b) { b.onclick = function () { b.disabled = true; api('watch', { method: 'POST', body: { names: [at(b, 'data-rw').item] } }).then(function () { haptic('ok'); b.textContent = 'Слежу ✓'; }).catch(function (e) { b.disabled = false; toast(e.message); }); }; });
+      Array.prototype.forEach.call(document.querySelectorAll('[data-rm]'), function (b) { b.onclick = function () { b.disabled = true; api('anomalies/mute', { method: 'POST', body: { item: at(b, 'data-rm').item } }).then(function () { haptic(); toast('Похожие скрыты'); load(); }).catch(function (e) { b.disabled = false; toast(e.message); }); }; });
+      Array.prototype.forEach.call(document.querySelectorAll('[data-ro]'), function (b) { b.onclick = function () { haptic(); openByName(at(b, 'data-ro').item); }; });
+    }).catch(function (e) { toast(e.message); toolsSheet(); });
+  };
+  load();
+}
+// ---------- Влияние обновлений ----------
+function impactSheet() {
+  sheet(v2head('Влияние обновлений', 'Патчи Valve и рынок', true) + '<div class="skel" style="height:200px"></div>');
+  v2wireBack(toolsSheet);
+  api('market-impact').then(function (r) {
+    var h = v2head('Влияние обновлений', 'Патчи Valve и рынок', true);
+    if (!r.updates.length) h += '<div class="card mut">Официальных обновлений за 90 дней в базе нет.</div>';
+    h += r.updates.map(function (u, i) {
+      return '<div class="card"><div class="eyebrow">Официальное обновление · ' + new Date(u.at * 1000).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' }) + '</div><div style="font-weight:700;font-size:16px;margin:4px 0">' + esc(u.title) + '</div>' +
+        (u.lines.length ? '<details class="more"><summary><span class="chev">›</span> Что изменилось</summary><div class="note">' + u.lines.map(esc).join('<br>') + '</div></details>' : '') +
+        (u.covered ? '<div class="card" style="margin:8px 0 0;padding:4px 12px">' + kv('<span class="mut" style="font-size:12px">Индекс</span>', '<span class="mut" style="font-size:12px">+1 день · +7 дней</span>') + u.impact.map(function (x) { return kv(esc(x.name), v2ch(x.d1) + ' · ' + v2ch(x.d7)); }).join('') + '</div>' : '<div class="mut" style="font-size:12px;margin-top:6px">Недостаточно данных: архив цен начат 13.11.2026.</div>') +
+        '<div class="btns"><button class="btn sec2" data-uo="' + i + '">Оригинал обновления</button></div></div>';
+    }).join('');
+    h += '<div class="note">Изменения индексов вокруг даты обновления — это совпадение по времени, а не доказательство, что рынок сдвинулся из-за патча. Датамайн и киберспорт сюда не входят.</div>';
+    sheet(h); v2wireBack(toolsSheet);
+    Array.prototype.forEach.call(document.querySelectorAll('[data-uo]'), function (b) { b.onclick = function () { haptic(); openLink(r.updates[+b.getAttribute('data-uo')].url); }; });
+  }).catch(function (e) { toast(e.message); toolsSheet(); });
+}
+// ---------- Машина времени ----------
+function timeSheet() {
+  var cats = [['cases', 'Кейсы'], ['knives', 'Ножи'], ['gloves', 'Перчатки'], ['stickers', 'Наклейки'], ['agents', 'Агенты']];
+  sheet(v2head('Машина времени', 'Проверка правила на истории', true) +
+    '<label class="f"><span>Что покупаем</span><select id="tm-c">' + cats.map(function (c) { return '<option value="' + c[0] + '">Индекс: ' + c[1] + '</option>'; }).join('') + '</select></label>' +
+    '<div class="grid2"><label class="f"><span>Покупать после падения на, %</span><input id="tm-d" inputmode="numeric" value="5"></label><label class="f"><span>Продавать при росте на, %</span><input id="tm-t" inputmode="numeric" value="5"></label></div>' +
+    '<div class="grid2"><label class="f"><span>Держать не дольше, дней</span><input id="tm-h" inputmode="numeric" value="7"></label><label class="f"><span>Комиссия продажи</span><select id="tm-f"><option value="market">Площадка, 5%</option><option value="steam">Steam, 15%</option><option value="none">Без комиссии</option></select></label></div>' +
+    '<button class="btn" id="tm-ok">Проверить стратегию</button><div id="tm-r"></div>');
+  v2wireBack(toolsSheet);
+  $('#tm-ok').onclick = function () {
+    $('#tm-ok').disabled = true; $('#tm-r').innerHTML = '<div class="skel" style="height:160px;margin-top:12px"></div>';
+    api('backtests', { method: 'POST', body: { cat: $('#tm-c').value, dropPct: +$('#tm-d').value, takePct: +$('#tm-t').value, holdDays: +$('#tm-h').value, fee: $('#tm-f').value } }).then(function (r) {
+      $('#tm-ok').disabled = false;
+      if (!r.result) { $('#tm-r').innerHTML = '<div class="card mut" style="margin-top:12px">Мало истории: нужно минимум ' + r.need + ' дней полных данных, сейчас ' + r.points + '. Архив цен начат 13.11.2026.</div>'; return; }
+      var x = r.result;
+      var h = '<div class="grid2" style="margin-top:12px"><div class="card" style="margin:0"><div class="eyebrow">Стратегия</div><div class="v2num" style="font-size:24px">' + v2ch(x.returnBp) + '</div></div><div class="card" style="margin:0"><div class="eyebrow">Просто держать</div><div class="v2num" style="font-size:24px">' + v2ch(x.holdBp) + '</div></div></div>' +
+        '<div class="card">' + v2line(x.equity.map(function (e) { return e.v; }), 'var(--accent)', [dmy(x.firstDay), dmy(x.lastDay)]) + '<div style="padding:0 0">' +
+        kv('Сделок', x.trades.length) + kv('Макс. просадка', '<span class="neg">' + (x.maxDrawdownBp ? '−' + String(Math.round(x.maxDrawdownBp / 10) / 10).replace('.', ',') + '%' : '0%') + '</span>') + kv('Дней в позиции', x.daysInMarket + ' из ' + x.points) + kv('Период', dmy(x.firstDay) + ' — ' + dmy(x.lastDay)) + '</div></div>';
+      if (x.trades.length) h += '<div class="card" style="padding:4px 12px">' + x.trades.map(function (t) { return kv(dmy(t.buyDay) + ' → ' + dmy(t.sellDay), v2ch(t.resultBp)); }).join('') + '</div>';
+      h += '<div class="note">Сигнал строится только по данным до дня решения, сделка — по значению следующего дня. Индекс — это корзина, а не один предмет. История не гарантирует будущий результат.</div>';
+      $('#tm-r').innerHTML = h; v2reveal();
+    }).catch(function (e) { $('#tm-ok').disabled = false; $('#tm-r').innerHTML = ''; toast(e.message); });
+  };
+}
 function more() {
   var row = function (id, ic, n, d) { return '<div class="row" id="' + id + '"><div class="ic">' + ic + '</div><div class="m"><div class="n">' + n + '</div><div class="d">' + d + '</div></div><div class="mut">›</div></div>'; };
-  view.innerHTML = '<div class="grp">' + row('m-tools', '🧰', 'Инструменты', 'Цель, цепочки, оптимизатор, симулятор, аудит сделки') + '</div><div class="grp">' + row('m-invite', '🎁', 'Пригласить друга', 'Отправь ссылку на бота — откроется у друга в Telegram') + '</div><div class="grp">' +
+  view.innerHTML = '<div class="grp">' + row('m-tools', '🧰', 'Инструменты', 'Цель, цепочки, радар, индексы, симулятор, аудит сделки') + '</div><div class="grp">' + row('m-invite', '🎁', 'Пригласить друга', 'Отправь ссылку на бота — откроется у друга в Telegram') + '</div><div class="grp">' +
     row('m-set', '⚙️', 'Настройки', 'Валюта, пороги прибыли, уведомления, тихие часы') +
     row('m-bal', '💳', 'Баланс Steam', state.bal ? 'Сейчас ' + uahShort(state.bal.kop) + ' — бот подбирает идеи под него' : 'Впиши — бот покажет идеи, на которые хватит') +
     row('m-sites', '🛒', 'Площадки', 'Где покупать и продавать, рейтинг сайтов') +

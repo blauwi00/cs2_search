@@ -1,0 +1,189 @@
+// ---------- Обратная связь и поддержка ----------
+function reportLink() { return '<div style="text-align:center;margin:14px 0 4px"><a id="rep" class="mut" style="font-size:14px;cursor:pointer">⚠️ Цена неверная? Сообщить об ошибке</a></div>'; }
+var REASONS = [['price', 'Цена неверная'], ['gone', 'Предмета уже нет / купили'], ['link', 'Ссылка не работает'], ['idea', 'Рекомендация странная'], ['other', 'Другое']];
+function reportSheet(name, context) {
+  var h = '<h2>Сообщить об ошибке</h2><div class="sub">' + (name ? esc(name) : 'Что-то работает не так') + '</div>';
+  h += '<div class="seg" id="rs" style="flex-wrap:wrap">' + REASONS.map(function (x, i) { return '<button data-r="' + x[0] + '" class="' + (i === 0 && name ? 'on' : '') + '">' + esc(x[1]) + '</button>'; }).join('') + '</div>';
+  h += '<label class="f"><span>Комментарий (необязательно)</span><textarea id="rc" rows="3" maxlength="500" placeholder="например: на сайте цена 2.10 $, а тут 1.80 $" style="width:100%;resize:vertical"></textarea></label>';
+  h += '<button class="btn" id="rsend">Отправить</button><div class="note">Сообщение увидит только владелец бота вместе с твоим Telegram ID — чтобы при необходимости ответить.</div>';
+  sheet(h);
+  var reason = name ? 'price' : null;
+  Array.prototype.forEach.call(document.querySelectorAll('#rs button'), function (b) {
+    b.onclick = function () { reason = b.getAttribute('data-r'); Array.prototype.forEach.call(document.querySelectorAll('#rs button'), function (x) { x.classList.toggle('on', x === b); }); };
+  });
+  $('#rsend').onclick = function () {
+    if (!reason) return toast('Выбери, что не так');
+    $('#rsend').disabled = true;
+    api('feedback', { method: 'POST', body: { item: name, reason: reason, comment: $('#rc').value, context: context } })
+      .then(function () { haptic('ok'); closeSheet(); toast('Спасибо! Передал владельцу'); })
+      .catch(function (e) { $('#rsend').disabled = false; toast(e.message); });
+  };
+}
+function suggestSheet() {
+  var h = '<h2>💡 Предложка канала</h2><div class="sub">Что стоит опубликовать: новость, находку на рынке, идею, полезный совет. Владелец посмотрит и решит. Публикуется без имени — «от подписчика».</div>';
+  h += '<label class="f"><span>Текст</span><textarea id="sgt" rows="5" maxlength="900" placeholder="например: на Skinport сейчас скидки на кейсы Kilowatt" style="width:100%;resize:vertical"></textarea></label>';
+  h += '<button class="btn" id="sgs">Отправить</button><div class="note">Картинку можно прислать в чате с ботом: команда /suggest. Ссылки на сторонние сайты и реклама не публикуются. До 3 предложений в сутки.</div>';
+  sheet(h);
+  $('#sgs').onclick = function () {
+    var t = $('#sgt').value.trim();
+    if (t.length < 10) return toast('Слишком коротко — опиши хотя бы парой предложений');
+    $('#sgs').disabled = true;
+    api('suggest', { method: 'POST', body: { text: t } })
+      .then(function () { haptic('ok'); closeSheet(); toast('Спасибо! Если опубликуем — бот напишет'); })
+      .catch(function (e) { $('#sgs').disabled = false; toast(e.message); });
+  };
+}
+// Подарок скином: трейд-ссылка владельца. Все видят выбор («для розыгрыша» / «подарок автору») и ссылку; вставлять и менять её может только владелец.
+function copyText(t) {
+  var fb = function () { var a = document.createElement('textarea'); a.value = t; a.style.position = 'fixed'; a.style.opacity = '0'; document.body.appendChild(a); a.select(); try { document.execCommand('copy'); toast('Скопировано'); } catch (e) { toast('Не удалось скопировать'); } document.body.removeChild(a); };
+  try { if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(t).then(function () { toast('Скопировано'); }, fb); return; } } catch (e) {}
+  fb();
+}
+function tradeBox(r) {
+  var box = $('#tradebox'); if (!box) return;
+  var h = '';
+  if (r.url) {
+    h += '<div class="sec">Подарить скином</div><div class="note">Выбери, зачем отправляешь скин. После отправки нажми «Я отправил обмен» — бот сам сообщит автору, для чего он.</div>' +
+      '<div class="seg" id="tseg"><button data-k="raffle" class="on">Для розыгрыша подписчикам</button><button data-k="gift">Подарок автору</button></div>' +
+      '<div class="note" id="tnote"></div>' +
+      '<div class="btns"><button class="btn" id="t-open">Открыть обмен в Steam</button><button class="btn sec2" id="t-copy">Скопировать ссылку</button></div>' +
+      '<button class="btn sec2" id="t-sent">Я отправил обмен</button>';
+  }
+  if (state.isAdmin) {
+    h += '<div class="sec">Трейд-ссылка (только для владельца)</div><div class="card"><input id="t-in" placeholder="https://steamcommunity.com/tradeoffer/new/?partner=…&token=…" autocomplete="off" value="' + esc(r.url || '') + '" style="width:100%;box-sizing:border-box">' +
+      '<div style="display:flex;gap:8px;margin-top:10px"><button class="btn" id="t-save" style="margin:0">Сохранить</button>' + (r.url ? '<button class="btn sec2" id="t-del" style="margin:0">Убрать</button>' : '') + '</div>' +
+      '<div class="note" style="margin-top:10px"><a id="t-get" style="color:var(--link);cursor:pointer">Где взять трейд-ссылку</a>: Steam → Инвентарь → Предложения обмена → «Кто может отправлять мне предложения обмена» → внизу «Ссылка для обмена».</div></div>';
+  }
+  box.innerHTML = h;
+  var NOTE = { raffle: 'Скины пойдут в розыгрыш среди подписчиков.', gift: 'Скин получит автор проекта. Спасибо за поддержку.' };
+  var kind = 'raffle', note = function () { if ($('#tnote')) $('#tnote').textContent = NOTE[kind]; };
+  note();
+  Array.prototype.forEach.call(document.querySelectorAll('#tseg button'), function (b) { b.onclick = function () { haptic(); kind = b.getAttribute('data-k'); Array.prototype.forEach.call(document.querySelectorAll('#tseg button'), function (x) { x.className = x === b ? 'on' : ''; }); note(); }; });
+  if ($('#t-open')) $('#t-open').onclick = function () { haptic(); openLink(r.url); };
+  if ($('#t-sent')) $('#t-sent').onclick = function () { haptic(); api('tradesent', { method: 'POST', body: { kind: kind } }).then(function () { haptic('ok'); toast('Спасибо! Автор получил уведомление 💛'); }).catch(function (e) { toast(e.message); }); };
+  if ($('#t-copy')) $('#t-copy').onclick = function () { haptic(); copyText(r.url); };
+  if ($('#t-get')) $('#t-get').onclick = function () { openLink(r.getUrl); };
+  var save = function (v) { api('owner/tradeurl', { method: 'POST', body: { url: v } }).then(function (x) { haptic('ok'); toast(x.url ? 'Трейд-ссылка сохранена' : 'Ссылка убрана'); r.url = x.url; tradeBox(r); }).catch(function (e) { toast(e.message); }); };
+  if ($('#t-save')) $('#t-save').onclick = function () { save($('#t-in').value); };
+  if ($('#t-del')) $('#t-del').onclick = function () { save(''); };
+  deEmoji(box);
+}
+function donateSheet() {
+  var h = '<h2>💛 Поддержать Ценолова</h2><div class="sub">Бот бесплатный и работает круглосуточно. Если он помог — можно отправить звёзды Telegram. Это добровольно и ничего не открывает: бот остаётся бесплатным для всех.<br><br>Поддержавшие попадают во вторую бегущую строку «💛 Топ поддержки» — с именем из Telegram. Скрыть себя: /donate в боте → «Скрыть меня».</div>';
+  h += '<div class="grid2" id="dons">' + [25, 50, 100, 250, 500].map(function (n) { return '<button class="btn sec2" data-n="' + n + '" style="margin:0">⭐ ' + n + '</button>'; }).join('') + '</div>';
+  h += '<div class="note">Оплата проходит внутри Telegram. Вопросы по оплате — команда /paysupport в боте.</div>';
+  h += '<div id="tradebox"></div>';
+  sheet(h);
+  api('tradeurl').then(function (r) { tradeBox(r); }).catch(function () {});
+  Array.prototype.forEach.call(document.querySelectorAll('#dons button'), function (b) {
+    b.onclick = function () {
+      var n = +b.getAttribute('data-n');
+      api('donate', { method: 'POST', body: { stars: n } }).then(function (r) {
+        if (tg && tg.openInvoice) tg.openInvoice(r.link, function (st) { if (st === 'paid') { haptic('ok'); closeSheet(); toast('Спасибо за поддержку! 💛'); setTimeout(refreshTicker, 4000); } });
+        else openLink(r.link);
+      }).catch(function (e) { toast(e.message); });
+    };
+  });
+}
+function more() {
+  var row = function (id, ic, n, d) { return '<div class="row" id="' + id + '"><div class="ic">' + ic + '</div><div class="m"><div class="n">' + n + '</div><div class="d">' + d + '</div></div><div class="mut">›</div></div>'; };
+  view.innerHTML = '<div class="grp">' + row('m-invite', '🎁', 'Пригласить друга', 'Отправь ссылку на бота — откроется у друга в Telegram') + '</div><div class="grp">' +
+    row('m-set', '⚙️', 'Настройки', 'Валюта, пороги прибыли, уведомления, тихие часы') +
+    row('m-bal', '💳', 'Баланс Steam', state.bal ? 'Сейчас ' + uahShort(state.bal.kop) + ' — бот подбирает идеи под него' : 'Впиши — бот покажет идеи, на которые хватит') +
+    row('m-sites', '🛒', 'Площадки', 'Где покупать и продавать, рейтинг сайтов') +
+    row('m-help', '❓', 'Помощь и правила', 'Как часто обновляется, что знает бот, условия') +
+    row('m-talk', '✉️', 'Связь с автором', 'Канал, предложить пост, сообщить об ошибке') +
+    row('m-support', '💛', 'Поддержать проект', 'Звёздами Telegram или скином в подарок') + '</div>' +
+    (state.isAdmin ? '<div class="grp">' + row('m-people', '', 'Люди', 'Кто пользуется, что у них в инвентаре, что делают') + row('m-own', '🛠', 'Для владельца', 'Состояние системы, сбор цен, ошибки') + '</div>' : '') +
+    '<div class="note" style="margin-top:14px">Бот анализирует рынок и ничего не покупает сам. Суммы — в твоей валюте, пересчёт по курсу НБУ.</div>';
+  var menu = function (items) {
+    sheet('<div class="list-s">' + items.map(function (x, i) { return '<div class="row" data-mm="' + i + '"><div class="ic">' + x[0] + '</div><div class="m"><div class="n">' + x[1] + '</div><div class="d">' + x[2] + '</div></div><div class="mut">›</div></div>'; }).join('') + '</div>');
+    Array.prototype.forEach.call(document.querySelectorAll('[data-mm]'), function (el) { el.onclick = function () { haptic(); items[+el.getAttribute('data-mm')][3](); }; });
+  };
+  if ($('#m-people')) $('#m-people').onclick = function () { haptic(); peopleScreen(); };
+  if ($('#m-own')) $('#m-own').onclick = function () { haptic(); menu([['🛠', 'Панель владельца', 'Пользователи, Steam, домашний агент', ownerPanel], ['🏠', 'Домашний агент', 'Цены Steam с твоего компьютера, пока он включён', agentSheet], ['📣', 'Продвижение бесплатно', 'План рекламы бота, что уже сделано', promoSheet], ['🔗', 'Рефералки', 'Ссылки и промокоды сайтов — раз в день в канал', refsSheet], ['🩺', 'Состояние системы', 'Источники, сборщик, курсы, ошибки', status]]); };
+  $('#m-set').onclick = function () { haptic(); settings(); };
+  $('#m-invite').onclick = function () { haptic(); inviteFriend(); };
+  $('#m-sites').onclick = function () { haptic(); sitesSheet(); };
+  $('#m-bal').onclick = function () { haptic(); balanceSheet(); };
+  $('#m-help').onclick = function () {
+    haptic();
+    menu([
+      ['⏱', 'Как часто обновляется', 'Цены, рекомендации, уведомления', function () { api('summary').then(function (s) { howOften(s.notify); }).catch(function (e) { toast(e.message); }); }],
+      ['🛡', 'Что знает бот', 'Какие данные видит, чего не получает никогда', privacy],
+      ['📄', 'Условия и риски', 'Бот — сборник информации, сделки на свой риск', termsSheet],
+    ]);
+  };
+  $('#m-support').onclick = function () { haptic(); donateSheet(); };
+  $('#m-talk').onclick = function () {
+    haptic();
+    var open = function () {
+      var items = [
+        ['💡', 'Предложить пост в канал', 'Новость, находка, идея', suggestSheet],
+        ['📮', 'Сообщить об ошибке', 'Неверная цена, битая ссылка, идея', function () { reportSheet(null, 'раздел «Ещё»'); }],
+      ];
+      // Ссылка на канал — из сводки (сервер берёт её из своей памяти, без запроса к Telegram).
+      if (state.channelUrl) items.unshift(['📣', 'Канал', 'Рекомендации дня, кейсы, итоги недели', function () { openLink(state.channelUrl); }]);
+      menu(items);
+    };
+    if (state.channelUrl === undefined) api('summary').then(open, open); else open();
+  };
+}
+function settings() {
+  sheet('<div class="skel"></div><div class="skel"></div><div class="skel"></div>');
+  api('settings').then(function (r) {
+    var h = '<h2>Настройки</h2><div class="sub">Сохраняются сразу. Суммы — в ' + esc(CUR.code) + '.</div>';
+    var groups = [['Сделки', ['budget_kop', 'max_buy_kop', 'recs_by_balance', 'min_profit_kop', 'min_roi_bp', 'min_liquidity']], ['Комиссии при оплате и выводе', ['deposit_fee_bp', 'withdraw_fee_bp']], ['Уведомления', ['notify_enabled', 'notify_recs', 'recs_per_day', 'min_priority', 'max_per_hour', 'quiet_start', 'quiet_end', 'sig_arbitrage', 'sig_change', 'sig_target', 'sig_inventory', 'change_threshold_bp']], ['Сводка и данные', ['weekly_report', 'daily_report', 'daily_hour', 'max_stale_min', 'src_steam', 'src_skinport', 'src_csfloat']]];
+    var by = {}; r.settings.forEach(function (s) { by[s.key] = s; });
+    if (r.currencies && r.currencies.length) {
+      h += '<div class="sec">Валюта</div><div class="card" style="padding:4px 14px"><div class="kv" style="align-items:center"><span>Показывать цены в<div class="mut" style="font-size:12px">Пересчёт по курсу НБУ (RUB, BRL, ARS — через доллар). В Steam цена в твоём кошельке может немного отличаться.</div></span><select id="curSel" style="width:auto;max-width:46%;padding:7px 10px">' +
+        r.currencies.map(function (c) { return '<option value="' + c.code + '"' + (c.code === CUR.code ? ' selected' : '') + '>' + esc(c.code + ' ' + c.sign + ' · ' + c.name) + '</option>'; }).join('') + '</select></div></div>';
+    }
+    groups.forEach(function (g) {
+      h += '<div class="sec">' + g[0] + '</div><div class="card" style="padding:4px 14px">';
+      g[1].forEach(function (k) {
+        var s = by[k]; if (!s) return;
+        // «Подбирать идеи под баланс Steam» — неактивна, пока баланс не вписан.
+        var off = k === 'recs_by_balance' && !r.hasBalance, hint = k === 'recs_by_balance' ? (off ? 'Сначала впиши баланс — кнопка 💳 вверху' : s.hint) : null;
+        if (s.kind === 'toggle') h += '<div class="kv" style="align-items:center"><span>' + esc(s.label) + (hint ? '<div class="mut" style="font-size:12px">' + esc(hint) + '</div>' : '') + '</span><label class="sw"><input type="checkbox" data-k="' + k + '"' + (s.value === '1' ? ' checked' : '') + (off ? ' disabled' : '') + '><b></b></label></div>';
+        else if (s.kind === 'choice') h += '<div class="kv" style="align-items:center"><span>' + esc(s.label) + '</span><select data-k="' + k + '" style="width:auto;padding:7px 10px">' + s.choices.map(function (c) { return '<option value="' + c.v + '"' + (c.v === s.value ? ' selected' : '') + '>' + esc(c.t) + '</option>'; }).join('') + '</select></div>';
+        else {
+          var raw = s.kind === 'uah' ? units(Number(s.value)) : s.kind === 'percent' ? (Number(s.value) / 100).toString().replace('.', ',') : s.value;
+          h += '<div class="kv" style="align-items:center"><span>' + esc(s.label) + (s.hint ? '<div class="mut" style="font-size:12px">' + esc(s.hint) + '</div>' : '') + '</span><input data-k="' + k + '" inputmode="decimal" value="' + esc(raw) + '" style="width:96px;text-align:right;padding:8px 10px">' + '</div>';
+        }
+      });
+      h += '</div>';
+    });
+    $('#sc').innerHTML = h;
+    if ($('#curSel')) $('#curSel').onchange = function () {
+      api('settings', { method: 'POST', body: { key: 'currency', value: $('#curSel').value } }).then(function () {
+        haptic('ok'); toast('Валюта: ' + CUR.code); state.cache = {}; go(state.tab); settings();
+      }).catch(function (e) { toast(e.message); });
+    };
+    Array.prototype.forEach.call($('#sc').querySelectorAll('[data-k]'), function (el) {
+      var k = el.getAttribute('data-k');
+      var save = function () {
+        var val = el.type === 'checkbox' ? el.checked : el.value;
+        api('settings', { method: 'POST', body: { key: k, value: val } }).then(function () { haptic('ok'); toast('Сохранено'); if (k === 'recs_by_balance') { state.cache = {}; refreshBal(); } }).catch(function (e) { toast(e.message); });
+      };
+      if (el.tagName === 'INPUT' && el.type !== 'checkbox') el.onchange = save; else el.onchange = save;
+    });
+  }).catch(function (e) { $('#sc').innerHTML = '<div class="empty">⚠️ ' + esc(errText(e)) + '</div>'; });
+}
+function status() {
+  sheet('<div class="skel"></div><div class="skel"></div>');
+  api('status').then(function (r) {
+    var h = '<h2>Состояние системы</h2><div class="sub">' + (r.collector ? 'Steam и Skinport опрашивает сборщик GitHub Actions' : '') + '</div>';
+    h += '<div class="card">' + r.sources.map(function (s) {
+      return '<div class="kv"><span class="k">' + (SRC[s.source] || esc(s.source)) + (s.status !== 'ok' && (s.error || s.disabled) ? '<div style="font-size:12px;color:var(--hint)">' + esc(s.disabled || s.error) + '</div>' : '') + '</span><span class="v">' + srcStatus(s) + '</span></div>';
+    }).join('') + '</div>';
+    h += '<div class="sec">Курсы НБУ</div><div class="card">' + (r.fx.length ? r.fx.map(function (f) { return kv('1 ' + f.base, f.rate.toFixed(4).replace('.', ',') + ' ₴ <span class="mut">(' + f.date + ')</span>'); }).join('') : '<span class="mut">ещё не загружены</span>') + '</div>';
+    h += '<div class="sec">Задачи</div><div class="card">' + r.jobs.map(function (j) { return kv(esc(j.name), j.enabled ? (j.fails ? '⚠️ ошибок: ' + j.fails : '✅') : '⏸ выключена'); }).join('') + '</div>';
+    if (r.jobs.some(function (j) { return !j.enabled; })) h += '<button class="btn sec2" id="jen">Включить отключённые задачи</button>';
+    h += '<div class="sec">Сегодня</div><div class="card">' + kv('Снимков цен', r.counters.snapshots || 0) + kv('Уведомлений', r.counters.notifications || 0) + kv('Каталог для поиска', r.catalog.count ? r.catalog.count.toLocaleString('ru-RU') + ' названий' : 'ещё не загружен') + '</div>';
+    if (r.errors.length) h += '<div class="sec">Последние ошибки</div><div class="card">' + r.errors.map(function (e) { return '<div class="kv"><span class="k">' + ago(e.at) + ' · ' + esc(e.source || '') + '</span><span class="v" style="font-size:13px;font-weight:400">' + esc(e.message.slice(0, 90)) + '</span></div>'; }).join('') + '</div>';
+    $('#sc').innerHTML = h;
+    if ($('#jen')) $('#jen').onclick = function () { api('jobs/enable', { method: 'POST' }).then(function () { toast('Включено'); status(); }); };
+  }).catch(function (e) { $('#sc').innerHTML = '<div class="empty">⚠️ ' + esc(errText(e)) + '</div>'; });
+}
+

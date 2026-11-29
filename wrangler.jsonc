@@ -11,7 +11,7 @@
   "vars": { "COLLECTOR": "github", "GH_REPO": "blauwi00/cs2_search" },
   "observability": { "enabled": true },
   // Страница Mini App (src/webapp/app.html) встраивается в Worker как текст.
-  "rules": [{ "type": "Text", "globs": ["**/*.html"], "fallthrough": true }],
+  "rules": [{ "type": "Text", "globs": ["**/*.html", "**/*.txt"], "fallthrough": true }],
   // Cron: каждую минуту вызывается планировщик; он сам решает, какие источники пора опрашивать.
   "triggers": { "crons": ["* * * * *"] },
   "d1_databases": [

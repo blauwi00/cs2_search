@@ -1,0 +1,22 @@
+if (!INIT) { view.innerHTML = '<div class="empty"><div class="e">🔒</div>Открой приложение из своего бота в Telegram — кнопкой «Приложение» рядом с полем ввода.</div>'; return; }
+var start = (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) || '';
+var hashTab = (location.hash || '').replace('#', '');
+var first = ['deals', 'market', 'inv', 'more', 'rally'].indexOf(start) >= 0 ? start : ['deals', 'market', 'inv', 'more', 'rally'].indexOf(hashTab) >= 0 ? hashTab : 'home';
+// Сначала — согласие с условиями (один раз). Без ответа сервера не блокируем: бот всё равно спросит в чате.
+loading(3);
+// Заставка-радар: один раз за запуск, ~1,8 с, нажатие — пропустить. При «Уменьшении движения» — без неё.
+(function () {
+  var sp = $('#splash'), seen = false;
+  try { seen = sessionStorage.getItem('splash') === '1'; sessionStorage.setItem('splash', '1'); } catch (e) { /* без памяти — покажем */ }
+  if (!sp || seen || THEME === 'tg' || (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches)) return;
+  sp.style.display = '';
+  var hide = function () { sp.classList.add('out'); setTimeout(function () { sp.style.display = 'none'; }, 480); };
+  sp.onclick = hide; setTimeout(hide, 1150); // руки дотягиваются за ~1 с
+})();
+initTilt();
+renderBal(); refreshBal();
+api('terms').then(function (t) { if (t.accepted && !t.onboarded) onboarding(first); else if (t.accepted) { go(first); if (first !== 'home') refreshTicker(); } else termsGate(t, first); }).catch(function () { go(first); });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,151 @@
+// ---------- Ещё: настройки и состояние ----------
+// ---------- Условия и конфиденциальность ----------
+function secHtml(list) {
+  return list.map(function (x) { return '<div class="sec">' + esc(x.title) + '</div><div class="card info">' + x.items.map(function (i) { return '<p>' + esc(i) + '</p>'; }).join('') + '</div>'; }).join('');
+}
+function termsGate(t, first) {
+  document.querySelector('.tabs') && (document.querySelector('.tabs').style.display = 'none');
+  $('#title').textContent = 'Добро пожаловать';
+  var h = '<div class="card" style="font-size:15px;line-height:1.45">' + t.short.map(function (x) { return '<p style="margin:0 0 10px">' + x + '</p>'; }).join('') + '</div>';
+  h += '<details class="more"><summary><span class="chev">›</span> Условия использования полностью</summary>' + secHtml(t.terms) + '</details>';
+  h += '<details class="more"><summary><span class="chev">›</span> Политика конфиденциальности</summary>' + secHtml(t.privacy) + '</details>';
+  h += '<button class="btn" id="t-ok">✅ Принимаю и понимаю риски</button>';
+  h += '<div class="note" style="text-align:center">Не согласен — просто не пользуйся ботом. Удалить данные: /deletemydata в чате с ботом.</div>';
+  view.innerHTML = h;
+  $('#t-ok').onclick = function () {
+    api('terms', { method: 'POST' }).then(function () { haptic('ok'); if (!t.onboarded) return onboarding(first); document.querySelector('.tabs') && (document.querySelector('.tabs').style.display = ''); go(first); if (first !== 'home') refreshTicker(); }).catch(function (e) { toast(e.message); });
+  };
+}
+// ---------- Знакомство: один экран при первом открытии — польза сразу, Steam потом (сам предложит в «Моих скинах») ----------
+var OB = [
+  { art: '🔍', t: 'Где скин дешевле — и где продать дороже', p: 'Ценолов сравнивает цены на 12 площадках и в Steam и сразу считает все комиссии.',
+    pts: [['💰', 'Цена скина на каждом сайте — в твоей валюте'], ['🔥', 'Идеи «купи тут → продай там» с прибылью после комиссий'], ['🔔', 'Напишет в чат, когда цена дойдёт до нужной'], ['🛡', 'Не спрашивает пароль Steam и ничего не покупает сам']] },
+];
+function onboarding(first) {
+  var i = 0, tabs = document.querySelector('.tabs');
+  if (tabs) tabs.style.display = 'none';
+  var done = function (to) {
+    api('setup', { method: 'POST', body: { what: 'onboarded' } }).catch(function () {});
+    if (tabs) tabs.style.display = '';
+    go(to); if (to !== 'home') refreshTicker();
+  };
+  var show = function () {
+    var o = OB[i], last = i === OB.length - 1;
+    $('#title').textContent = 'Ценолов';
+    view.innerHTML = '<div class="ob"><div class="art">' + o.art + '</div><h2>' + o.t + '</h2><p>' + o.p + '</p><div class="pts">' +
+      o.pts.map(function (x) { return '<div><span>' + x[0] + '</span><span>' + esc(x[1]) + '</span></div>'; }).join('') + '</div>' +
+      (OB.length > 1 ? '<div class="dots">' + OB.map(function (_, k) { return '<i class="' + (k === i ? 'on' : '') + '"></i>'; }).join('') + '</div>' : '') +
+      (last ? '<button class="btn" id="ob-go">🔥 Смотреть идеи</button>'
+        : '<button class="btn" id="ob-next">Дальше</button><div class="skip" id="ob-skip">Пропустить</div>') + '</div>';
+    haptic();
+    if ($('#ob-next')) $('#ob-next').onclick = function () { i++; show(); };
+    if ($('#ob-go')) $('#ob-go').onclick = function () { done(first); };
+    if ($('#ob-skip')) $('#ob-skip').onclick = function () { done(first); };
+  };
+  // Свайп влево/вправо — как в обычных приложениях.
+  var x0 = null;
+  view.ontouchstart = function (e) { x0 = e.touches[0].clientX; };
+  view.ontouchend = function (e) {
+    if (x0 === null || !$('.ob')) return; var dx = e.changedTouches[0].clientX - x0; x0 = null;
+    if (dx < -50 && i < OB.length - 1) { i++; show(); } else if (dx > 50 && i > 0) { i--; show(); }
+  };
+  show();
+}
+// ---------- #2: картинка «Мой инвентарь стоит X» для сторис, TikTok и друзей ----------
+function loadImg(src) {
+  return new Promise(function (ok) {
+    if (!src) return ok(null);
+    var im = new Image(); im.crossOrigin = 'anonymous';
+    var t = setTimeout(function () { ok(null); }, 4000);
+    im.onload = function () { clearTimeout(t); ok(im); }; im.onerror = function () { clearTimeout(t); ok(null); };
+    // CDN Steam не разрешает рисовать свои картинки на canvas — берём их через свой адрес /img (тот же файл).
+    im.src = /steamstatic\.com|akamaihd\.net/.test(src) ? '/img?u=' + encodeURIComponent(src) : src;
+  });
+}
+function rrect(c, x, y, w, h, r) { c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+function fitText(c, text, maxW, size, weight) {
+  var s = size; do { c.font = weight + ' ' + s + 'px -apple-system,"SF Pro Display","Segoe UI",Roboto,sans-serif'; s -= 2; } while (c.measureText(text).width > maxW && s > 18);
+  if (c.measureText(text).width <= maxW) return text;
+  while (text.length > 3 && c.measureText(text + '…').width > maxW) text = text.slice(0, -1);
+  return text + '…';
+}
+function drawInvCard(st, withImgs) {
+  var W = 1080, H = 1920, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  var c = cv.getContext('2d'), A = '#3ee08f';
+  var g = c.createLinearGradient(0, 0, W, H); g.addColorStop(0, '#151b24'); g.addColorStop(1, '#0a0d12'); c.fillStyle = g; c.fillRect(0, 0, W, H);
+  var rg = c.createRadialGradient(W * 0.85, 120, 0, W * 0.85, 120, 900); rg.addColorStop(0, 'rgba(62,224,143,.28)'); rg.addColorStop(1, 'rgba(62,224,143,0)'); c.fillStyle = rg; c.fillRect(0, 0, W, H);
+  var rg2 = c.createRadialGradient(0, H, 0, 0, H, 900); rg2.addColorStop(0, 'rgba(62,224,143,.14)'); rg2.addColorStop(1, 'rgba(62,224,143,0)'); c.fillStyle = rg2; c.fillRect(0, 0, W, H);
+  c.strokeStyle = 'rgba(255,255,255,.035)'; c.lineWidth = 2;
+  for (var x = 0; x < W; x += 60) { c.beginPath(); c.moveTo(x, 0); c.lineTo(x, 900); c.stroke(); }
+  for (var y = 0; y < 900; y += 60) { c.beginPath(); c.moveTo(0, y); c.lineTo(W, y); c.stroke(); }
+  var F = function (w, s) { c.font = w + ' ' + s + 'px -apple-system,"SF Pro Display","Segoe UI",Roboto,sans-serif'; };
+  c.fillStyle = A; c.beginPath(); c.arc(96, 150, 14, 0, 7); c.fill();
+  F('800', 34); c.fillText('ЦЕНОЛОВ · CS2', 128, 162);
+  c.fillStyle = '#adb5bd'; F('500', 48); c.fillText('Мой инвентарь CS2 стоит', 80, 330);
+  var big = '≈ ' + money(st.totalKop, false, true);
+  c.fillStyle = A; var t = fitText(c, big, W - 160, 168, '800'); c.fillText(t, 80, 500);
+  var cnt = st.items.reduce(function (a, x) { return a + x.qty; }, 0);
+  c.fillStyle = '#868e96'; F('500', 40); c.fillText(cnt + ' ' + plural(cnt, 'предмет', 'предмета', 'предметов') + ' · по ценам Steam', 80, 580);
+  c.fillStyle = '#f1f3f5'; F('800', 40); c.fillText('САМЫЕ ДОРОГИЕ', 80, 720);
+  var top = st.items.filter(function (x) { return x.priceKop; }).sort(function (a, b) { return b.priceKop - a.priceKop; }).slice(0, 3);
+  top.forEach(function (x, i) {
+    var y0 = 770 + i * 250;
+    c.fillStyle = 'rgba(255,255,255,.055)'; rrect(c, 60, y0, W - 120, 220, 36); c.fill();
+    var im = withImgs[i];
+    if (im) { var s = 180, r = Math.min(s / im.width, s / im.height); c.drawImage(im, 90 + (s - im.width * r) / 2, y0 + 20 + (s - im.height * r) / 2, im.width * r, im.height * r); }
+    else { c.fillStyle = 'rgba(255,255,255,.06)'; rrect(c, 90, y0 + 20, 180, 180, 28); c.fill(); c.fillStyle = '#5c636e'; F('800', 84); c.textAlign = 'center'; c.fillText((x.name.replace(/^(StatTrak™ |Souvenir |★ )+/, '')[0] || '?').toUpperCase(), 180, y0 + 140); c.textAlign = 'left'; }
+    var parts = x.name.split(' | '), n1 = parts[0], n2 = parts.slice(1).join(' | ');
+    c.fillStyle = '#f1f3f5'; c.fillText(fitText(c, n2 ? n2 : n1, W - 470, 46, '700'), 300, y0 + (n2 ? 95 : 120));
+    if (n2) { c.fillStyle = '#868e96'; c.fillText(fitText(c, n1 + (x.qty > 1 ? ' · ×' + x.qty : ''), W - 470, 34, '500'), 300, y0 + 145); }
+    c.fillStyle = A; c.textAlign = 'right'; c.fillText(fitText(c, money(x.priceKop, false, true), 260, 50, '800'), W - 100, y0 + (n2 ? 190 : 175)); c.textAlign = 'left';
+  });
+  var fy = H - 330;
+  c.fillStyle = 'rgba(62,224,143,.12)'; rrect(c, 60, fy, W - 120, 230, 40); c.fill();
+  c.fillStyle = '#f1f3f5'; F('800', 54); c.fillText('А сколько стоит твой?', 110, fy + 95);
+  c.fillStyle = A; F('700', 44); c.fillText(st.bot ? '@' + st.bot + ' — бесплатно' : 'Бот «Ценолов» в Telegram', 110, fy + 170);
+  c.fillStyle = '#5c636e'; F('500', 28); c.fillText('Оценка по живым ценам Steam и площадок. Не финансовый совет.', 80, H - 50);
+  return cv;
+}
+function plural(n, a, b, c) { var m = n % 10, h = n % 100; return m === 1 && h !== 11 ? a : m >= 2 && m <= 4 && (h < 12 || h > 14) ? b : c; }
+function shareInventory(st) {
+  sheet('<h2>📸 Мой инвентарь</h2><div class="sub">Рисую картинку…</div><div class="skel" style="height:420px"></div>');
+  var top = st.items.filter(function (x) { return x.priceKop; }).sort(function (a, b) { return b.priceKop - a.priceKop; }).slice(0, 3);
+  Promise.all(top.map(function (x) { return loadImg(x.img); })).then(function (imgs) {
+    var cv = drawInvCard(st, imgs), url;
+    try { url = cv.toDataURL('image/jpeg', 0.86); }
+    catch (e) { cv = drawInvCard(st, []); url = cv.toDataURL('image/jpeg', 0.86); } // картинки с чужого сайта не дали нарисовать — без них
+    var b64 = url.split(',')[1];
+    $('#sc').innerHTML = '<h2>📸 Мой инвентарь</h2><div class="sub">Сохрани для TikTok/Instagram или выложи в историю Telegram.</div>' +
+      '<img src="' + url + '" alt="" style="width:62%;display:block;margin:0 auto 12px;border-radius:16px;box-shadow:0 8px 30px rgba(0,0,0,.4)">' +
+      '<button class="btn" id="sh-story">📲 В историю Telegram</button><button class="btn sec2" id="sh-save">💾 Сохранить картинку</button><button class="btn sec2" id="sh-friend">📤 Отправить другу</button>' +
+      '<div class="note">На картинке нет твоего ника и ссылки на профиль Steam — только сумма и предметы.</div>';
+    var up = null;
+    var upload = function () { if (!up) up = api('sharecard', { method: 'POST', body: { jpg: b64 } }); up.catch(function () { up = null; }); return up; };
+    $('#sh-story').onclick = function () {
+      upload().then(function (r) {
+        if (tg && tg.shareToStory) tg.shareToStory(r.url, { text: 'Сколько стоит твой инвентарь CS2? ' + (r.bot || ''), widget_link: r.bot ? { url: r.bot, name: 'Проверить свой' } : undefined });
+        else openLink(r.url);
+      }).catch(function (e) { toast(e.message); });
+    };
+    $('#sh-save').onclick = function () {
+      upload().then(function (r) {
+        if (tg && tg.downloadFile) tg.downloadFile({ url: r.url, file_name: 'inventory-cs2.jpg' });
+        else openLink(r.url);
+      }).catch(function (e) { toast(e.message); });
+    };
+    $('#sh-friend').onclick = function () {
+      upload().then(function (r) {
+        var link = r.bot || r.url;
+        var u = 'https://t.me/share/url?url=' + encodeURIComponent(link) + '&text=' + encodeURIComponent('Мой инвентарь CS2 стоит ≈ ' + money(st.totalKop, false, true) + '. Проверь свой бесплатно 👇');
+        if (tg && tg.openTelegramLink) tg.openTelegramLink(u); else openLink(u);
+      }).catch(function (e) { toast(e.message); });
+    };
+  });
+}
+function termsSheet() {
+  sheet('<div class="skel"></div><div class="skel"></div>');
+  api('terms').then(function (t) {
+    $('#sc').innerHTML = '<h2>📄 Условия и конфиденциальность</h2><div class="sub">Принято: ' + (t.accepted ? 'да' : 'нет') + ' · версия ' + esc(t.version) + '</div>' +
+      secHtml(t.terms) + '<h2 style="margin-top:18px">🛡 Конфиденциальность</h2>' + secHtml(t.privacy);
+  }).catch(function (e) { $('#sc').innerHTML = '<div class="empty">⚠️ ' + esc(errText(e)) + '</div>'; });
+}

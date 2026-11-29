@@ -1,0 +1,31 @@
+// ---------- #14: калькулятор комиссий ----------
+function calcSheet(preKop) {
+  var mode = 'sell', timer = null;
+  var h = '<h2>🧮 Калькулятор комиссий</h2><div class="sub">Комиссии площадок и вывода (вывод — из твоих настроек)</div>' +
+    '<div class="seg" id="cm"><button data-m="sell" class="on">Продаю за</button><button data-m="get">Хочу получить</button></div>' +
+    '<div style="display:flex;gap:8px;align-items:center;margin-bottom:10px"><input id="ck" inputmode="decimal" placeholder="например 100" style="flex:1;font-size:20px;font-weight:700" value="' + (preKop ? units(preKop) : '') + '"><span style="font-weight:700;font-size:18px">' + esc(CUR.sign) + '</span></div>' +
+    '<div id="cr"><div class="note">Введи цену — покажу, сколько придёт на каждой площадке.</div></div>';
+  sheet(h);
+  var run = function () {
+    var k = toKop($('#ck').value);
+    if (!(k >= 3)) { $('#cr').innerHTML = '<div class="note">Введи цену — покажу, сколько придёт на каждой площадке.</div>'; return; }
+    api('calc?kop=' + k + '&mode=' + mode).then(function (r) {
+      var best = r.rows.filter(function (x) { return x.wallet === 'cash'; })[0];
+      var out = '<div class="card" style="padding:2px 14px">' + r.rows.map(function (x) {
+        var main = mode === 'sell' ? uah(x.getKop) : uah(x.listKop);
+        var sub = (mode === 'sell' ? 'придёт' : 'выставить за') + ' · комиссия ' + esc(x.feeText) + (x.note ? ' · ' + esc(x.note) : '');
+        return '<div class="kv" style="align-items:center"><span style="display:flex;align-items:center;gap:10px"><span class="ic site sm' + (x.icon ? '' : ' noimg') + '"><b>' + esc(x.name.charAt(0)) + '</b>' + (x.icon ? '<img src="' + esc(x.icon) + '" alt="" onerror="this.parentNode.classList.add(\'noimg\');this.remove()">' : '') + '</span><span>' + esc(x.name) +
+          '<div class="mut" style="font-size:11px;font-weight:400">' + sub + '</div></span></span><span class="v' + (x === best ? ' pos' : '') + '" style="white-space:nowrap;font-weight:700">' + main + '</span></div>';
+      }).join('') + '</div>';
+      out += '<div class="note">' + (mode === 'sell' ? 'Сверху — где придёт больше всего.' : 'Сверху — где можно выставить дешевле всех и всё равно получить свою сумму.') +
+        ' Steam — точный расчёт (5% Steam + 10% CS2), но деньги остаются на балансе Steam. Комиссии сайтов — по открытым данным, перед продажей проверь на сайте.' +
+        (r.withdrawBp ? '' : ' Комиссию банка/крипты при выводе можно задать в Ещё → Настройки.') + '</div>';
+      $('#cr').innerHTML = out;
+    }).catch(function (e) { $('#cr').innerHTML = '<div class="note">⚠️ ' + esc(errText(e)) + '</div>'; });
+  };
+  $('#ck').oninput = function () { clearTimeout(timer); timer = setTimeout(run, 350); };
+  Array.prototype.forEach.call(document.querySelectorAll('#cm button'), function (b) {
+    b.onclick = function () { mode = b.getAttribute('data-m'); Array.prototype.forEach.call(document.querySelectorAll('#cm button'), function (x) { x.classList.toggle('on', x === b); }); haptic(); run(); };
+  });
+  if (preKop) run(); else setTimeout(function () { try { $('#ck').focus(); } catch (e) {} }, 300);
+}

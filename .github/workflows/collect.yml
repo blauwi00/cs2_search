@@ -10,7 +10,7 @@ on:
   # Сразу после правок сборщика — один прогон, чтобы проверить его.
   push:
     branches: [main]
-    paths: ['.github/scripts/collect.mjs', '.github/scripts/patchnotes.mjs', '.github/scripts/snapshot.mjs', '.github/workflows/collect.yml']
+    paths: ['collector/**', 'src/visual/channel/**', '.github/workflows/collect.yml']
 concurrency:
   group: collect-prices
   cancel-in-progress: false
@@ -23,7 +23,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: .github/scripts
+          sparse-checkout: |
+            collector
+            src/visual/channel
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -46,7 +48,7 @@ jobs:
           DATA_REPO: blauwi00/count
           # Reddit с GitHub отвечает 403 — не включаем; датамайн и киберспорт открыты. Новое значение — переменная репозитория EXTRA_NEWS.
           EXTRA_NEWS: ${{ vars.EXTRA_NEWS || 'datamine,esports' }}
-        run: node .github/scripts/collect.mjs
+        run: node collector/collect.mjs
       # Картинка для поста в канал — только когда Worker её заказал (несколько раз в день).
       - name: Картинка для поста
         if: steps.collect.outputs.card == '1'
@@ -55,4 +57,4 @@ jobs:
           INGEST_SECRET: ${{ secrets.INGEST_SECRET }}
         run: |
           mkdir -p /tmp/pw && npm i --prefix /tmp/pw --no-save --silent playwright-core@1.49.1
-          NODE_PATH=/tmp/pw/node_modules node .github/scripts/render-card.mjs
+          NODE_PATH=/tmp/pw/node_modules node src/visual/channel/render-card.mjs

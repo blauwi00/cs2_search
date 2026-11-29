@@ -97,7 +97,8 @@ if (process.env.VID_TRADE_URL) exec(`INSERT INTO meta (key, value) VALUES ('trad
 exec(`INSERT INTO meta (key, value) VALUES ('bot_username', 'cenolow_bot') ON CONFLICT(key) DO UPDATE SET value = excluded.value`);
 
 const initData = await signInitData({ auth_date: String(NOW), query_id: 'AAE', user: JSON.stringify({ id: TID, first_name: 'Eldar', language_code: 'ru' }) }, 'TEST_TOKEN');
-const html = readFileSync(new URL('../../src/webapp/app.html', import.meta.url), 'utf8');
+const visualManifest: string[] = JSON.parse(readFileSync(new URL('../../src/visual/manifest.json', import.meta.url), 'utf8'));
+const html = visualManifest.map((name) => readFileSync(new URL('../../src/visual/' + name, import.meta.url), 'utf8')).join('');
 http.createServer(async (req, res) => {
   const u = new URL(req.url!, `http://localhost:${PORT}`);
   try {

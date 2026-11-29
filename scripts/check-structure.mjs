@@ -1,0 +1,16 @@
+import { readFileSync, existsSync } from 'node:fs';
+import { Script } from 'node:vm';
+import { strict as assert } from 'node:assert';
+const base = new URL('../src/visual/', import.meta.url);
+const manifest = JSON.parse(readFileSync(new URL('manifest.json', base), 'utf8'));
+const imports = [...readFileSync(new URL('index.ts', base), 'utf8').matchAll(/from '\.\/(.*?)';/g)].map(m => m[1]);
+assert.deepEqual(imports, manifest);
+assert.equal(new Set(manifest).size, manifest.length);
+const html = manifest.map(p => readFileSync(new URL(p, base), 'utf8')).join('');
+assert.match(html, /<!doctype html>/i);
+assert.match(html, /<\/html>\s*$/);
+const script = html.match(/<script>\s*([\s\S]*?)<\/script>/);
+assert.ok(script);
+new Script(script[1], { filename: 'cenolov-miniapp.js' });
+assert.ok(existsSync(new URL('../collector/collect.mjs', import.meta.url)));
+console.log('Visual fragments, assembled JavaScript, collector entry: OK');

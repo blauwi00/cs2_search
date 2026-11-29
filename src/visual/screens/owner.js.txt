@@ -1,0 +1,144 @@
+// ---------- #18: панель владельца ----------
+// Домашний агент (Windows): цены Steam с компьютера владельца. Ключ — свой (не общий ключ сборщика), показывается один раз.
+function agentSheet() {
+  var cmd = 'irm https://raw.githubusercontent.com/blauwi00/cs2_search/main/home/install.ps1 | iex';
+  var copy = function (t) { try { navigator.clipboard.writeText(t).then(function () { haptic('ok'); toast('Скопировано'); }, function () { toast('Выдели и скопируй вручную'); }); } catch (e) { toast('Выдели и скопируй вручную'); } };
+  var h = '<h2>🏠 Домашний агент</h2><div class="sub">Компьютер с Windows сам берёт цены Steam каждые 10 минут, пока он включён. Пароль Steam не нужен, бот ничего не покупает.</div>';
+  h += '<div class="card" style="font-size:14px"><b>1.</b> Нажми «Получить ключ» и скопируй его.<br><b>2.</b> На компьютере: правый клик по «Пуск» → «Терминал» (или PowerShell).<br><b>3.</b> Вставь команду ниже и нажми Enter.<br><b>4.</b> Когда спросит ключ — вставь ключ из шага 1.</div>';
+  h += '<label class="f"><span>Команда для компьютера</span><input id="agc" readonly value="' + esc(cmd) + '"></label><button class="btn sec2" id="agcc">Скопировать команду</button>';
+  h += '<div id="agk"><button class="btn" id="agkb">Получить ключ</button><div class="note">Новый ключ отключает старый: если агент уже стоял, установи его заново с новым ключом.</div></div>';
+  h += '<div class="note">Работает ли агент — видно в «Панель владельца» и в /stats: «Домашний агент Steam: N мин назад». Выключить на компьютере: <code>schtasks /Delete /TN "Cenolov Steam" /F</code></div>';
+  sheet(h);
+  $('#agcc').onclick = function () { copy(cmd); };
+  $('#agkb').onclick = function () {
+    $('#agkb').disabled = true;
+    api('owner/agent-key', { method: 'POST' }).then(function (r) {
+      $('#agk').innerHTML = '<label class="f"><span>Ключ (показывается один раз)</span><input id="agkv" readonly value="' + esc(r.key) + '"></label><button class="btn" id="agkc">Скопировать ключ</button>';
+      $('#agkc').onclick = function () { copy(r.key); };
+    }).catch(function (e) { $('#agkb').disabled = false; toast(e.message); });
+  };
+}
+// «Пригласить друга»: ссылка на бота с меткой fr — в /stats видно, сколько пришло по приглашениям.
+function inviteFriend() {
+  var go2 = function () {
+    if (!state.botUser) return toast('Не получилось получить ссылку на бота — попробуй позже');
+    var link = 'https://t.me/' + state.botUser + '?start=fr';
+    var text = 'Ценолов — бот по скинам CS2: где дешевле купить, где дороже продать, сколько стоит инвентарь. Бесплатно 👇';
+    var share = 'https://t.me/share/url?url=' + encodeURIComponent(link) + '&text=' + encodeURIComponent(text);
+    if (tg && tg.openTelegramLink) tg.openTelegramLink(share); else openLink(share);
+  };
+  if (state.botUser) go2(); else api('summary').then(go2).catch(function (e) { toast(e.message); });
+}
+// Только владельцу: план бесплатного продвижения (из разбора 07.11.2026).
+function promoSheet() {
+  var step = function (n, t, d) { return '<div class="kv" style="display:block;padding:10px 0"><b>' + n + '. ' + t + '</b><div class="mut" style="font-size:13px;margin-top:3px">' + d + '</div></div>'; };
+  sheet('<h2>📣 Продвижение бесплатно</h2><div class="sub">Видно только тебе. Откуда пришли люди — в «Панели владельца» и /stats (метки ?start=…).</div><div class="card">' +
+    step(1, 'Каталог приложений Telegram', 'Заявка бесплатно через официального бота Telegram @app_moderation_bot: название, описание, иконка, скриншоты. После проверки бот попадает в каталог Mini App.') +
+    step(2, 'Поиск внутри Telegram', 'Слова «CS2», «скины», «цены» в имени и описании бота (BotFather → /setname, /setdescription) — так бота находят через поиск.') +
+    step(3, 'Взаимная реклама с CS2-каналами', 'Каналы похожего размера: их пост у нас — наш у них. Ссылка для них: ?start=ch.') +
+    step(4, 'Короткие видео', 'TikTok / Shorts / Reels: «Окупается ли кейс?», «Где скин дешевле на 20%». Ссылка в профиле: ?start=tt.') +
+    step(5, 'Discord и группы Steam по трейду', 'Только там, где есть канал для саморекламы — в остальных за рекламу банят.') +
+    step(6, '«Пригласить друга»', 'Кнопка у всех в «Ещё» — ссылка ?start=fr, приходы видны в /stats.') +
+    '</div><div class="note">Не использовать накрутку подписчиков и «рефералов»: это против правил Telegram, бот могут ограничить.</div>');
+}
+// ---------- Люди (только владелец) ----------
+var PEOPLE = { f: 'all', n: 0, first: null };
+function personName(p) { return p.username ? '@' + p.username : (p.name || 'без имени'); }
+function dm(t) { var d = new Date(t * 1000); return String(d.getDate()).padStart(2, '0') + '.' + String(d.getMonth() + 1).padStart(2, '0'); }
+function personRow(p) {
+  var tags = [];
+  if (p.steam) tags.push('Steam'); if (p.watch) tags.push('Список ' + p.watch); if (p.trades) tags.push('Сделки ' + p.trades);
+  return '<div class="row" data-pid="' + p.id + '"><div class="ic"></div><div class="m"><div class="n">' + esc(personName(p)) + '</div><div class="d">' + (p.seen ? 'был ' + ago(p.seen) : 'пока не заходил в приложение') + ' · пришёл ' + dm(p.createdAt) + (p.ref ? ' · из: ' + esc(p.ref) : '') + '</div>' +
+    '<div class="d">' + (tags.length ? esc(tags.join(' · ')) : 'ничего не добавил') + '</div></div></div>';
+}
+function peopleScreen() {
+  PEOPLE.f = 'all'; PEOPLE.n = 0;
+  sheet('<div class="skel"></div><div class="skel" style="height:160px"></div><div class="skel"></div>');
+  api('people?f=all&o=0').then(function (r) {
+    PEOPLE.first = r; var sm = r.summary;
+    var h = '<h2>Люди</h2><div class="sub">Только для владельца. Время «был» — с точностью до 12 часов.</div>';
+    h += '<div class="grid2">' + stat('Сегодня', sm.today, 'из ' + sm.total + ' всего') + stat('Новых за сутки', sm.newToday, 'вернулись сегодня: ' + sm.back) + '</div>';
+    h += '<div class="seg" id="pf"><button data-f="all" class="on">Все ' + sm.total + '</button><button data-f="new">Новые</button><button data-f="steam">Steam ' + sm.steam + '</button><button data-f="list">Список ' + sm.list + '</button></div>';
+    h += '<div id="plist"></div><div id="pmore"></div><div id="pextra"></div>';
+    $('#sc').innerHTML = h;
+    renderPeople(r, false);
+    Array.prototype.forEach.call(document.querySelectorAll('#pf button'), function (b) {
+      b.onclick = function () {
+        haptic(); PEOPLE.f = b.getAttribute('data-f'); PEOPLE.n = 0;
+        Array.prototype.forEach.call(document.querySelectorAll('#pf button'), function (x) { x.className = x === b ? 'on' : ''; });
+        $('#plist').innerHTML = '<div class="skel"></div>'; $('#pmore').innerHTML = '';
+        api('people?f=' + PEOPLE.f + '&o=0').then(function (q) { renderPeople(q, false); }).catch(function (e) { toast(e.message); });
+      };
+    });
+    var ex = '';
+    if (r.refs && r.refs.length) ex += '<details class="more"><summary><span class="chev">›</span> Откуда пришли</summary><div class="card">' + r.refs.map(function (x) { return kv(esc(x.ref), x.n); }).join('') + '</div></details>';
+    ex += '<details class="more"' + (r.feedback.length ? ' open' : '') + '><summary><span class="chev">›</span> Сообщения об ошибках (' + r.feedback.length + ')</summary><div class="card" style="font-size:13px">' +
+      (r.feedback.length ? r.feedback.map(function (f) { return '<div style="padding:6px 0;border-bottom:1px solid var(--sep)"><b>' + esc(f.item || 'без предмета') + '</b> · ' + esc((REASONS.filter(function (x) { return x[0] === f.reason; })[0] || [0, f.reason])[1]) + ' · ' + ago(f.created_at) + (f.comment ? '<div>' + esc(f.comment) + '</div>' : '') + '<div class="mut">от ' + f.telegram_id + (f.context ? ' · ' + esc(f.context) : '') + '</div></div>'; }).join('') : '<span class="mut">Пока нет</span>') + '</div></details>';
+    ex += '<details class="more"><summary><span class="chev">›</span> Пожертвования: ' + r.money.stars + ' зв., ' + r.money.count + ' шт.</summary><div class="card">' +
+      (r.money.last.length ? r.money.last.map(function (x) { return kv(esc(x.name || 'Аноним'), x.stars + ' зв. · ' + ago(x.created_at)); }).join('') : '<span class="mut">Пока нет</span>') + '<div class="mut" style="font-size:12px;margin-top:6px">За 30 дней: ' + r.money.stars30 + ' зв.</div></div></details>';
+    $('#pextra').innerHTML = ex;
+  }).catch(function (e) { $('#sc').innerHTML = '<div class="empty">' + esc(errText(e)) + '</div>'; });
+}
+function renderPeople(r, append) {
+  var box = $('#plist'); if (!box) return;
+  var h = r.people.map(personRow).join('');
+  if (append) box.insertAdjacentHTML('beforeend', h); else box.innerHTML = h || '<div class="card mut">Пока никого.</div>';
+  PEOPLE.n += r.people.length;
+  $('#pmore').innerHTML = r.more ? '<button class="btn sec2" id="pm-b">Показать ещё</button>' : '';
+  if ($('#pm-b')) $('#pm-b').onclick = function () { haptic(); api('people?f=' + PEOPLE.f + '&o=' + PEOPLE.n).then(function (q) { renderPeople(q, true); }).catch(function (e) { toast(e.message); }); };
+  Array.prototype.forEach.call(document.querySelectorAll('[data-pid]'), function (el) { el.onclick = function () { haptic(); personSheet(+el.getAttribute('data-pid')); }; });
+  deEmoji(box);
+}
+var EV_RU = { watch: 'добавил в список', buy: 'записал покупку', sell: 'записал продажу', report: 'отправил сообщение об ошибке', notice: 'получил уведомление' };
+function personSheet(id) {
+  sheet('<div class="skel"></div><div class="skel" style="height:160px"></div><div class="skel"></div>');
+  api('people/' + id).then(function (c) {
+    var p = c.person, h = '<h2>' + esc(personName(p)) + '</h2><div class="sub">ID ' + p.id + ' · пришёл ' + dm(p.createdAt) + (p.seen ? ' · был ' + ago(p.seen) : '') + (p.ref ? ' · из: ' + esc(p.ref) : '') + '</div>';
+    h += '<div class="sec">Инвентарь Steam</div>';
+    if (!p.steam) h += '<div class="card mut">Steam не подключён.</div>';
+    else if (!c.inventory.items.length) h += '<div class="card mut">' + (p.invStatus === 'private' || p.invStatus === 'blocked' ? 'Инвентарь закрыт.' : 'Пока пусто.') + '</div>';
+    else {
+      h += '<div class="card" style="padding:2px 14px">' + c.inventory.items.map(function (x) { return kv(esc(x.name) + ' <span class="mut">×' + x.qty + '</span>', x.marketable ? (x.kop ? '≈ ' + uahShort(x.kop * x.qty) : '<span class="mut">нет цены</span>') : '<span class="mut">нельзя продать</span>'); }).join('') + '</div>';
+      h += '<div class="note">Итого ≈ ' + uahShort(c.inventory.totalKop) + (c.inventory.noPrice ? ' (без цены: ' + c.inventory.noPrice + ')' : '') + '. Оценка по ценам площадок. Показаны самые дорогие до 40 позиций' + (c.invSyncedAt ? ', обновлено ' + ago(c.invSyncedAt) : '') + '.</div>';
+    }
+    h += '<div class="sec">Следит</div>';
+    h += c.watch.length ? '<div class="card" style="padding:2px 14px">' + c.watch.map(function (w) { return kv(esc(w.name), w.target ? 'цель ' + uahShort(w.target) : '<span class="mut">без цели</span>'); }).join('') + '</div>' : '<div class="card mut">Список пуст.</div>';
+    h += '<div class="sec">Сделки</div><div class="card">' + kv('Записано покупок', c.trades.total) + kv('Открытых', c.trades.open) + kv('Продано штук', c.trades.sold) + '</div>';
+    h += '<div class="sec">Последние действия</div>';
+    h += c.events.length ? '<div class="card" style="padding:2px 14px">' + c.events.map(function (e) { return kv(esc(EV_RU[e.k] || e.k) + (e.t && e.k !== 'notice' ? ': ' + esc(e.t) : ''), '<span class="mut">' + ago(e.at) + '</span>'); }).join('') + '</div>' : '<div class="card mut">Действий пока нет.</div>';
+    h += '<button class="btn sec2" id="pp-back">Назад к списку</button>';
+    $('#sc').innerHTML = h; deEmoji($('#sc'));
+    $('#pp-back').onclick = function () { haptic(); peopleScreen(); };
+  }).catch(function (e) { $('#sc').innerHTML = '<div class="empty">' + esc(errText(e)) + '</div>'; });
+}
+function ownerPanel() {
+  sheet('<div class="skel"></div><div class="skel" style="height:200px"></div><div class="skel"></div>');
+  api('owner').then(function (o) {
+    var now = Date.now() / 1000, u = o.users, st = o.steam, ra = o.rally, ag = st.agent;
+    var dot = function (ok) { return ok ? '🟢' : '🔴'; };
+    var h = '<h2>🛠 Панель владельца</h2><div class="sub">Всё о боте в одном месте</div>';
+    h += '<div class="sec">Сбор цен</div><div class="card">' +
+      kv(dot(st.collectorOk && now - st.collectorOk < 45 * 60) + ' Сборщик GitHub', st.collectorOk ? ago(st.collectorOk) : 'нет данных') +
+      kv((st.pauseUntil > now ? '🟡' : '🟢') + ' Steam с GitHub', st.pauseUntil > now ? 'пауза ещё ' + Math.round((st.pauseUntil - now) / 60) + ' мин (Steam ограничил)' : 'без паузы') +
+      kv(dot(ag && now - ag.at < 30 * 60) + ' Домашний агент', ag ? ago(ag.at) + ' · запросов ' + ag.requests + (ag.limited ? ' · Steam ограничил' : '') : 'не подключён') +
+      st.sources.filter(function (x) { return x.source !== 'collector'; }).map(function (x) { return kv((x.status === 'ok' ? '🟢 ' : '🟡 ') + esc(SRC[x.source] || x.source), x.lastOk ? ago(x.lastOk) : '—'); }).join('') +
+      kv('Картинки каталога', esc(String(o.images))) + '</div>';
+    if (st.pauseUntil > now) h += '<button class="btn sec2" id="ow-unpause">Снять паузу Steam (попробовать сейчас)</button>';
+    h += '<div class="sec">Проверка «Разгона» ботом</div><div class="card">' +
+      kv('Статус', ra.on ? (ra.post === 'done' ? '✅ сработала, пост опубликован' : ra.post === 'fail' ? '⚠️ не сработала' : '⏳ идёт') : '⏸ выключена') +
+      kv('Закрыто сделок', ra.closed + ' из ' + ra.need) + kv('В плюсе', ra.wins) + kv('Итог', '<span class="' + cls(ra.realizedKop) + '">' + uah(ra.realizedKop, true) + '</span>') +
+      kv('Открыто сейчас', ra.open) + (ra.since ? kv('Идёт с', dateRu(ra.since)) : '') + '</div>' +
+      '<button class="btn sec2" id="ow-bot">' + (ra.on ? '⏸ Остановить проверку' : '▶️ Запустить проверку') + '</button>';
+    h += '<div class="sec">Канал и копии</div><div class="card">' + kv('Канал', o.channel.connected ? esc(o.channel.title || 'подключён') + (o.channel.pending ? ' · пост ждёт картинку' : '') : 'не подключён') + kv('Копии бота (чужие)', o.copies) + '</div>';
+    h += '<details class="more"' + (o.jobs.length || o.errors.length ? '' : '') + '><summary><span class="chev">›</span> Ошибки и задачи (' + (o.jobs.length + o.errors.length) + ')</summary><div class="card" style="font-size:13px">' +
+      o.jobs.map(function (j) { return kv((j.enabled ? '🟡 ' : '🔴 ') + esc(j.name), (j.enabled ? 'сбоев ' + j.fails : 'выключена') + (j.error ? '<div class="mut" style="font-size:12px;font-weight:400;white-space:normal">' + esc(String(j.error).slice(0, 120)) + '</div>' : '')); }).join('') +
+      o.errors.map(function (e) { return '<div style="padding:5px 0;border-bottom:1px solid var(--sep)"><span class="mut">' + ago(e.at) + ' · ' + esc(e.source || '') + '</span><div>' + esc(String(e.message).slice(0, 160)) + '</div></div>'; }).join('') +
+      (!o.jobs.length && !o.errors.length ? '<span class="mut">Всё спокойно</span>' : '') + '</div></details>';
+    h += '<button class="btn sec2" id="ow-status">🩺 Подробное состояние системы</button>';
+    $('#sc').innerHTML = h;
+    var act = function (a, msg) { api('owner/action', { method: 'POST', body: { action: a } }).then(function () { haptic('ok'); toast(msg); ownerPanel(); }).catch(function (e) { toast(e.message); }); };
+    if ($('#ow-unpause')) $('#ow-unpause').onclick = function () { act('steam_unpause', 'Пауза снята — следующий запуск сборщика попробует Steam'); };
+    $('#ow-bot').onclick = function () { act(ra.on ? 'rally_bot_off' : 'rally_bot_on', ra.on ? 'Проверка остановлена' : 'Проверка запущена'); };
+    $('#ow-status').onclick = function () { closeSheet(); setTimeout(status, 250); };
+  }).catch(function (e) { $('#sc').innerHTML = '<div class="empty">⚠️ ' + esc(errText(e)) + '</div>'; });
+}

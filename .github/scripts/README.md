@@ -1,0 +1,15 @@
+# Устаревшие пути совместимости
+
+- [caseev.mjs](caseev.mjs)
+- [catalogtokens.mjs](catalogtokens.mjs)
+- [collect.mjs](collect.mjs)
+- [collections.mjs](collections.mjs)
+- [extranews.mjs](extranews.mjs)
+- [inspect.mjs](inspect.mjs)
+- [marketweek.mjs](marketweek.mjs)
+- [newsscore.mjs](newsscore.mjs)
+- [patchnotes.mjs](patchnotes.mjs)
+- [reellog.mjs](reellog.mjs)
+- [render-card.mjs](render-card.mjs)
+- [runames.mjs](runames.mjs)
+- [snapshot.mjs](snapshot.mjs)

@@ -174,7 +174,7 @@ export interface WatchRow { id: number; item_id: number; market_hash_name: strin
 export async function addWatch(db: D1Database, tid: number, itemId: number, now: number): Promise<'added' | 'exists'> {
   const r = await db.prepare(
     `INSERT INTO watchlist (telegram_id, item_id, created_at) VALUES (?, ?, ?)
-     ON CONFLICT(telegram_id, item_id) DO UPDATE SET active = 1`,
+     ON CONFLICT(telegram_id, item_id) DO UPDATE SET active = 1, source = CASE WHEN source = 'goal' THEN 'manual' ELSE source END`,
   ).bind(tid, itemId, now).run();
   return (r.meta.changes ?? 0) > 0 ? 'added' : 'exists';
 }
@@ -182,7 +182,7 @@ export async function addWatch(db: D1Database, tid: number, itemId: number, now:
 export async function listWatch(db: D1Database, tid: number): Promise<WatchRow[]> {
   const r = await db.prepare(
     `SELECT w.id, w.item_id, i.market_hash_name, w.target_buy_kop, w.change_pct_bp, w.active, i.category, w.source
-     FROM watchlist w JOIN items i ON i.id = w.item_id WHERE w.telegram_id = ? AND w.active = 1 ORDER BY i.market_hash_name`,
+     FROM watchlist w JOIN items i ON i.id = w.item_id WHERE w.telegram_id = ? AND w.active = 1 AND w.source != 'goal' ORDER BY i.market_hash_name`,
   ).bind(tid).all<WatchRow>();
   return r.results;
 }

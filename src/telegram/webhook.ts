@@ -242,7 +242,7 @@ export async function addList(h: H, body: string): Promise<void> {
     stmts.push(...db.upsertItemStmts(h.d, n, h.now));
     stmts.push(h.d.prepare(
       `INSERT INTO watchlist (telegram_id, item_id, created_at) SELECT ?, id, ? FROM items WHERE market_hash_name = ?
-       ON CONFLICT(telegram_id, item_id) DO UPDATE SET active = 1`,
+       ON CONFLICT(telegram_id, item_id) DO UPDATE SET active = 1, source = CASE WHEN source = 'goal' THEN 'manual' ELSE source END`,
     ).bind(h.uid, h.now, parseMarketHashName(n).marketHashName));
   }
   for (let i = 0; i < stmts.length; i += 90) await h.d.batch(stmts.slice(i, i + 90));

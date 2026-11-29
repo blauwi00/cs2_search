@@ -9,6 +9,7 @@ import * as T from '../storage/trades.ts';
 import { budgetedDb, newBudget } from '../storage/budget.ts';
 import { verifyInitData } from './auth.ts';
 import { searchCatalog, catalogInfo, catalogHas } from '../catalog.ts';
+import { handleV2 } from './v2.ts';
 import { parseMarketHashName, CATEGORY_RU } from '../core/normalization.ts';
 import { classifyLiquidity, LIQUIDITY_RU } from '../core/liquidity.ts';
 import { stats } from '../core/analyzer.ts';
@@ -703,7 +704,7 @@ async function appApi(req: Request, env: Env, now: number, tid: number, rawDb?: 
       const histBy = new Map<number, typeof histAll>();
       for (const h of histAll) { const l = histBy.get(h.item_id) ?? []; l.push(h); histBy.set(h.item_id, l); }
       return json({
-        ok: true, limit: isAdmin ? null : WATCH_LIMIT, own: w.filter((x) => x.source !== 'inventory').length,
+        ok: true, limit: isAdmin ? null : WATCH_LIMIT, own: w.filter((x) => x.source !== 'inventory' && x.source !== 'goal').length,
         items: w.map((x) => {
           const q = quotes.get(x.item_id) ?? [];
           const g = (s: string, t: string) => q.find((y) => y.source === s && y.price_type === t);
@@ -737,7 +738,7 @@ async function appApi(req: Request, env: Env, now: number, tid: number, rawDb?: 
       for (const n of names) {
         stmts.push(...db.upsertItemStmts(d, n, now));
         stmts.push(d.prepare(`INSERT INTO watchlist (telegram_id, item_id, created_at) SELECT ?, id, ? FROM items WHERE market_hash_name = ?
-          ON CONFLICT(telegram_id, item_id) DO UPDATE SET active = 1`).bind(tid, now, parseMarketHashName(n).marketHashName));
+          ON CONFLICT(telegram_id, item_id) DO UPDATE SET active = 1, source = CASE WHEN source = 'goal' THEN 'manual' ELSE source END`).bind(tid, now, parseMarketHashName(n).marketHashName));
       }
       for (let i = 0; i < stmts.length; i += 90) await d.batch(stmts.slice(i, i + 90));
       return json({ ok: true, added: names.length });
@@ -1519,6 +1520,9 @@ async function appApi(req: Request, env: Env, now: number, tid: number, rawDb?: 
       for (const j of await listJobs(d)) if (j.enabled !== 1) await setJobEnabled(d, j.name, true, now);
       return json({ ok: true });
     }
+    // Ценолов 2.0: цели накопления и аудит сделки.
+    const v2 = await handleV2({ d, tid, now, method, path, seg, body, walletCur, json, bad, imagesFor });
+    if (v2) return v2;
     return bad('not_found', 404);
   } catch (e) {
     await db.log(d, 'error', 'webapp', path, (e as Error).message, now);

@@ -109,22 +109,24 @@ export interface CollView {
  * Если живой цены в этой валюте пока нет, остаётся только цена из долларового прайса (priceUsd, центы), она подписывается в приложении.
  * Выход в плюс после комиссии Steam считаем только от живой цены в валюте кошелька.
  */
+/** Файл средних цен CSGO Trader больше не используется для цифр (завышал цены): тренды, искры, «долларовые» цены и сигналы ротации пустые. */
+export const AVG_OFF = true;
 export function collViews(stats: CollStat[], vols: Record<string, CaseVol>, code: string): CollView[] {
   return stats.map((c) => {
     const crates = c.crates.map((x) => {
       const v = vols[volKey(code, x.name)];
       const low = v?.low ?? null;
       const need = low ? steamBuyerPriceForReceived(low).buyerPays : null;
-      const trend7 = x.d7 && x.d30 ? Math.round(((x.d7 - x.d30) * 100) / x.d30) : null;
-      const trend90 = x.d7 && x.d90 ? Math.round(((x.d7 - x.d90) * 100) / x.d90) : null;
-      const spark = [x.d90, x.d30, x.d7, x.d1].filter((q): q is number => !!q);
-      return { name: x.name, priceText: low ? fmtMinor(low, code) : null, priceUsd: x.d7 ?? x.d30, trend7, trend90, spark, vol: v?.vol ?? null, liq: liquidity(v?.vol ?? null), needText: need ? fmtMinor(need, code) : null, needPct: need && low ? Math.round(((need - low) * 100) / low) : null, at: v?.at ?? null };
+      const trend7 = !AVG_OFF && x.d7 && x.d30 ? Math.round(((x.d7 - x.d30) * 100) / x.d30) : null;
+      const trend90 = !AVG_OFF && x.d7 && x.d90 ? Math.round(((x.d7 - x.d90) * 100) / x.d90) : null;
+      const spark = AVG_OFF ? [] : [x.d90, x.d30, x.d7, x.d1].filter((q): q is number => !!q);
+      return { name: x.name, priceText: low ? fmtMinor(low, code) : null, priceUsd: AVG_OFF ? null : x.d7 ?? x.d30, trend7, trend90, spark, vol: v?.vol ?? null, liq: liquidity(v?.vol ?? null), needText: need ? fmtMinor(need, code) : null, needPct: need && low ? Math.round(((need - low) * 100) / low) : null, at: v?.at ?? null };
     });
     return {
       id: c.id, name: c.name, rel: c.rel, status: COLLECTION_STATUS[c.id] ?? null, n: c.n, k: c.k,
-      m7: c.m7 === null ? null : c.m7 - 100, m30: c.m30 === null ? null : c.m30 - 100, up: c.up, rotation: rotationHint(c),
-      ups: c.ups.map((u) => ({ name: u.name, priceUsd: u.p7, r7: u.r7 - 100 })),
-      cov: c.cov, fuelUsd: c.cheapCov ? c.cheapCov.d7 * 5 : null, fuelName: c.cheapCov?.name ?? null, crates,
+      m7: AVG_OFF || c.m7 === null ? null : c.m7 - 100, m30: AVG_OFF || c.m30 === null ? null : c.m30 - 100, up: AVG_OFF ? 0 : c.up, rotation: !AVG_OFF && rotationHint(c),
+      ups: AVG_OFF ? [] : c.ups.map((u) => ({ name: u.name, priceUsd: u.p7, r7: u.r7 - 100 })),
+      cov: c.cov, fuelUsd: !AVG_OFF && c.cheapCov ? c.cheapCov.d7 * 5 : null, fuelName: c.cheapCov?.name ?? null, crates,
     };
   });
 }
@@ -189,7 +191,7 @@ export function skinViews(c: CollStat, vols: Record<string, CaseVol>, code: stri
   return c.skins.map((x) => {
     const v = vols[volKey(code, x.n)];
     const live = v?.low && now - v.at < SKIN_FRESH_SEC ? v.low : null;
-    return { name: x.n, rar: x.rar, priceText: live ? fmtMinor(live, code) : null, priceUsd: x.d7 ?? x.d30, trend7: x.d7 && x.d30 ? Math.round(((x.d7 - x.d30) * 100) / x.d30) : null, trend90: x.d7 && x.d90 ? Math.round(((x.d7 - x.d90) * 100) / x.d90) : null };
+    return { name: x.n, rar: x.rar, priceText: live ? fmtMinor(live, code) : null, priceUsd: AVG_OFF ? null : x.d7 ?? x.d30, trend7: !AVG_OFF && x.d7 && x.d30 ? Math.round(((x.d7 - x.d30) * 100) / x.d30) : null, trend90: !AVG_OFF && x.d7 && x.d90 ? Math.round(((x.d7 - x.d90) * 100) / x.d90) : null };
   });
 }
 /** Пять самых дешёвых красных для контракта: берём живую цену самого дешёвого красного × 5 (нижняя оценка), если она есть. */

@@ -12,8 +12,7 @@ test('запись раз в сутки вечером: стоимость ин�
   const now = T('2026-11-10');
   d.db.exec(`INSERT INTO items (id, market_hash_name, category, created_at) VALUES (1, 'Revolution Case', 'case', 0), (2, 'AK-47 | Redline (Field-Tested)', 'weapon', 0), (3, 'Чужой предмет', 'weapon', 0)`);
   d.db.exec(`INSERT INTO steam_inventory (telegram_id, item_id, qty, marketable) VALUES (1, 1, 10, 1), (1, 2, 1, 1), (2, 1, 5, 0)`);
-  d.db.exec(`INSERT INTO steam_avg (item_id, d1, d7, d30, d90, updated_at) VALUES (1, 100, 100, 100, 100, ${now}), (2, 2000, 2000, 2000, 2000, ${now})`);
-  d.db.exec(`INSERT INTO site_prices (name, json, updated_at) VALUES ('Revolution Case', '{"waxpeer":95}', ${now}), ('Чужой предмет', '{"waxpeer":1}', ${now})`);
+  d.db.exec(`INSERT INTO site_prices (name, json, updated_at) VALUES ('Revolution Case', '{"csfloat":100,"waxpeer":95}', ${now}), ('AK-47 | Redline (Field-Tested)', '{"buff163":2000}', ${now}), ('Чужой предмет', '{"waxpeer":1}', ${now})`);
   assert.equal((await jobHistory({ db: D, now: T('2026-11-10', 10) } as Ctx)).wrote, false, 'утром не пишем');
   assert.equal((await jobHistory({ db: D, now } as Ctx)).wrote, true);
   assert.equal((await jobHistory({ db: D, now: now + 60 } as Ctx)).wrote, false, 'второй раз за день — нет');
@@ -22,8 +21,8 @@ test('запись раз в сутки вечером: стоимость ин�
   assert.equal(rows[0]!.total_usd_c, 3000);
   assert.deepEqual(parseTop(rows[0]!.top), { '1': [100, 10], '2': [2000, 1] });
   const sp = d.db.prepare('SELECT item_id, json FROM site_price_daily').all() as { item_id: number; json: string }[];
-  assert.deepEqual(sp.map((x) => x.item_id), [1, 2], 'только предметы из инвентарей и наблюдений (с ценой площадок или средней Steam)');
-  assert.deepEqual(JSON.parse(sp[0]!.json), { waxpeer: 95, steamavg: 100 }, 'реальная средняя продаж Steam за сутки сохраняется рядом с ценами площадок');
+  assert.deepEqual(sp.map((x) => x.item_id), [1, 2], 'только предметы из инвентарей и наблюдений с ценой площадок');
+  assert.deepEqual(JSON.parse(sp[0]!.json), { csfloat: 100, waxpeer: 95 }, 'только цены площадок, без средних CSGO Trader');
   cleanupHistoryStmts(D, now + 200 * 86400).forEach((s) => (s as unknown as { run: () => unknown }).run());
   assert.equal((d.db.prepare('SELECT COUNT(*) AS n FROM inv_value_daily').get() as { n: number }).n, 0, 'старше 120 дней удаляется');
 });

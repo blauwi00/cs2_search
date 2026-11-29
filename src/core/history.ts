@@ -6,6 +6,8 @@ import { warsawDate, warsawHour } from '../utils/time.ts';
 export const HISTORY_HOUR = 21;      // пишем вечером по Варшаве, когда за день собрано больше всего цен
 export const HISTORY_KEEP_DAYS = 120;
 export const TOP_ITEMS = 15;
+/** Цена единицы для истории стоимости: цены объявлений площадок в центах USD (средние продаж из CSGO Trader не используются). */
+export const SITE_UNIT = `COALESCE(json_extract(sp.json, '$.csfloat'), json_extract(sp.json, '$.buff163'), json_extract(sp.json, '$.skinport'), json_extract(sp.json, '$.waxpeer'))`;
 
 /** Раз в сутки: по одной строке на человека с инвентарём и на отслеживаемый предмет. Каждый запрос — один INSERT … SELECT. */
 export async function jobHistory(ctx: Ctx): Promise<{ wrote: boolean }> {
@@ -17,19 +19,18 @@ export async function jobHistory(ctx: Ctx): Promise<{ wrote: boolean }> {
   await d.batch([
     d.prepare(`INSERT OR REPLACE INTO inv_value_daily (telegram_id, day, total_usd_c, top)
       WITH r AS (
-        SELECT v.telegram_id AS t, v.item_id AS i, COALESCE(a.d1, a.d7) AS u, v.qty AS q,
-               ROW_NUMBER() OVER (PARTITION BY v.telegram_id ORDER BY COALESCE(a.d1, a.d7) * v.qty DESC) AS rn
-        FROM steam_inventory v JOIN steam_avg a ON a.item_id = v.item_id
-        WHERE v.marketable = 1 AND COALESCE(a.d1, a.d7) > 0 AND a.updated_at >= ?)
+        SELECT v.telegram_id AS t, v.item_id AS i, ${SITE_UNIT} AS u, v.qty AS q,
+               ROW_NUMBER() OVER (PARTITION BY v.telegram_id ORDER BY ${SITE_UNIT} * v.qty DESC) AS rn
+        FROM steam_inventory v JOIN items it ON it.id = v.item_id JOIN site_prices sp ON sp.name = it.market_hash_name
+        WHERE v.marketable = 1 AND ${SITE_UNIT} > 0 AND sp.updated_at >= ?)
       SELECT t, ?, CAST(SUM(u * q) AS INTEGER), json_group_object(CAST(i AS TEXT), json_array(u, q)) FILTER (WHERE rn <= ${TOP_ITEMS}) FROM r GROUP BY t`).bind(fresh, day),
-    // Цены площадок на сегодня + реальная средняя продаж Steam за сутки (из открытого прайса) — по одной строке на отслеживаемый скин.
+    // Цены площадок на сегодня — по одной строке на отслеживаемый скин.
     d.prepare(`INSERT OR REPLACE INTO site_price_daily (item_id, day, json)
-      SELECT i.id, ?, CASE WHEN a.d1 > 0 THEN json_set(COALESCE(sp.json, '{}'), '$.steamavg', a.d1) ELSE sp.json END
+      SELECT i.id, ?, sp.json
       FROM items i
-      LEFT JOIN site_prices sp ON sp.name = i.market_hash_name AND sp.updated_at >= ?
-      LEFT JOIN steam_avg a ON a.item_id = i.id AND a.updated_at >= ?
+      JOIN site_prices sp ON sp.name = i.market_hash_name AND sp.updated_at >= ?
       WHERE i.id IN (SELECT item_id FROM steam_inventory UNION SELECT item_id FROM watchlist WHERE active = 1 UNION SELECT item_id FROM trades WHERE quantity > sold_quantity UNION SELECT item_id FROM item_views WHERE at >= ?)
-        AND (sp.json IS NOT NULL OR a.d1 > 0)`).bind(day, fresh, fresh, ctx.now - 30 * 86400),
+        `).bind(day, fresh, ctx.now - 30 * 86400),
     setMetaStmt(d, 'hist_day', day),
   ]);
   return { wrote: true };

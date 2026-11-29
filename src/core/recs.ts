@@ -115,7 +115,8 @@ export function parseScan(items: unknown, now: number): ScanEntry[] {
     } : null;
     const sa = r.sa && typeof r.sa === 'object' ? r.sa as Record<string, unknown> : null;
     out.push({ name: r.name, img: safeImg(r.img), offers, s7: period(r.s7), s30: period(r.s30), steam,
-      sa: sa ? { d1: cents(sa.d1), d7: cents(sa.d7), d30: cents(sa.d30), d90: cents(sa.d90) } : null });
+      sa: null }); // средние CSGO Trader отключены 29.11.2026 (завышали цены); переменная sa оставлена для совместимости формата
+    void sa;
   }
   return out;
 }

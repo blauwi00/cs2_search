@@ -54,7 +54,7 @@ test('выход в плюс: цена Steam, при которой после �
   assert.equal(Object.keys(vols).length, 2, 'неизвестный код валюты пропускаем, гривной не подменяем');
   const v = collViews(stats, vols, 'UAH');
   const cr = v[0].crates[0];
-  assert.match(cr.priceText!, /33,00/); assert.equal(cr.priceUsd, 80); assert.equal(cr.liq, 'high');
+  assert.match(cr.priceText!, /33,00/); assert.equal(cr.priceUsd, null, 'долларовой цены из файла средних больше нет'); assert.equal(cr.liq, 'high');
   assert.ok(cr.needPct! >= 15 && cr.needPct! <= 20, `нужно ~+17,6%, получилось ${cr.needPct}`);
   assert.match(collViews(stats, vols, 'USD')[0].crates[0].priceText!, /1,31/, 'у человека с долларовым Steam — цена в долларах Steam');
   assert.equal(collViews(stats, vols, 'EUR')[0].crates[0].priceText, null, 'нет живой цены в его валюте — не пересчитываем по курсу');
@@ -89,7 +89,7 @@ test('приём и API: сборщик шлёт статистику, прил�
   await post({ kind: 'steam_avg', fetchedAt: NOW, items: [] });
   const det = await handleAppApi(new Request('https://w/app/api/collections/collection-set-community-34', { headers: { 'X-Init-Data': init } }), env, NOW);
   const dj = await det.json() as any;
-  assert.equal(dj.ok, true); assert.deepEqual(dj.crateNames, ['Gallery Case']); assert.equal(dj.skins.length, 2); assert.equal(dj.skins[0].rar, 5); assert.equal(dj.skins[0].trend7, 20);
+  assert.equal(dj.ok, true); assert.deepEqual(dj.crateNames, ['Gallery Case']); assert.equal(dj.skins.length, 2); assert.equal(dj.skins[0].rar, 5); assert.equal(dj.skins[0].trend7, null);
   assert.equal((await handleAppApi(new Request('https://w/app/api/collections/nope-nope', { headers: { 'X-Init-Data': init } }), env, NOW)).status, 404);
 });
 
@@ -99,7 +99,7 @@ test('скины коллекции: цена только живая в вал�
   const vols = { [volKey('UAH', 'A | Red (Field-Tested)')]: { low: 4000, med: null, vol: null, at: NOW - 3600 }, [volKey('UAH', 'B | Red (Field-Tested)')]: { low: 9000, med: null, vol: null, at: NOW - 3600 },
     [volKey('UAH', 'C | Blue (Field-Tested)')]: { low: 50, med: null, vol: null, at: NOW - SKIN_FRESH_SEC - 10 } };
   const v = skinViews(c, vols, 'UAH', NOW);
-  assert.match(v[0].priceText!, /40,00/); assert.equal(v[0].priceUsd, 3000); assert.equal(v[0].trend7, 20);
+  assert.match(v[0].priceText!, /40,00/); assert.equal(v[0].priceUsd, null); assert.equal(v[0].trend7, null, 'тренды из файла средних отключены');
   assert.equal(v[2].priceText, null, 'живая цена старше суток не показывается');
   assert.equal(skinViews(c, vols, 'USD', NOW)[0].priceText, null, 'в другой валюте чужие цены не подставляем');
   const f = fuelText(c, vols, 'UAH', NOW)!;

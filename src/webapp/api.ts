@@ -282,7 +282,10 @@ function ownedAdvice(sa: SteamAvg | undefined, now?: number): Advice | null {
 }
 
 export interface SteamAvg { item_id: number; d1: number | null; d7: number | null; d30: number | null; d90: number | null; updated_at: number }
+/** Средние продаж из файла CSGO Trader отключены 29.11.2026 (завышали цены до 2 раз): везде, где они были, теперь пусто — живые цены и площадки. */
+export const STEAM_AVG_OFF = true;
 async function steamAvgFor(d: D1Database, ids: number[]): Promise<Map<number, SteamAvg>> {
+  if (STEAM_AVG_OFF) return new Map();
   return new Map((await chunkedAll(ids, async (p, ph) => (await d.prepare(`SELECT * FROM steam_avg WHERE item_id IN (${ph})`).bind(...p).all<SteamAvg>()).results)).map((r) => [r.item_id, r]));
 }
 
@@ -548,7 +551,7 @@ async function appApi(req: Request, env: Env, now: number, tid: number, rawDb?: 
       const usd = fxm.get('USD') ?? null;
       let total = 0, totalNet = 0, noData = 0;
       const evs = new Map(rows.map((r) => [r.item_id, steamEvidence(quotes.get(r.item_id) ?? [], avgs.get(r.item_id), usd, now)]));
-      const siteKop = await siteKopFor(d, rows.filter((r) => { const e = evs.get(r.item_id)!; return !e.listing && !e.median24h && e.avg; }).map((r) => r.name), usd, now);
+      const siteKop = await siteKopFor(d, rows.filter((r) => { const e = evs.get(r.item_id)!; return !e.listing && !e.median24h; }).map((r) => r.name), usd, now);
       const items = rows.map((r) => {
         const ev = evs.get(r.item_id)!;
         const val = marketValue(ev, siteKop.get(r.name));

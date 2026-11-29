@@ -189,16 +189,17 @@ try {
   for (const [n, v] of Object.entries(raw ?? {})) if (v && typeof v === 'object') steamAvg.set(n, { d1: v.last_24h ?? null, d7: v.last_7d ?? null, d30: v.last_30d ?? null, d90: v.last_90d ?? null });
   const fresh = fileAt > steamAvgAt;
   console.log(`Прайс Steam (CSGO Trader): ${steamAvg.size} предметов, версия ${fileAt ? new Date(fileAt * 1000).toISOString() : '?'}${fresh ? ' — новая' : ''}`);
-  const names = fresh ? [...new Set([...items, ...needSteamAvg])] : needSteamAvg;
+  // Средние продаж Steam из этого файла боту больше не отправляем (завышали цены до 2 раз, 29.11.2026); файл нужен только для состава коллекций и архива.
+  const names = [];
   // Предметы, которых нет в прайсе, тоже отправляем (пустыми) — чтобы Worker не спрашивал их снова до завтра.
   const send = names.map((n) => ({ name: n, ...(steamAvg.get(n) ?? { d1: null, d7: null, d30: null, d90: null }) }));
   for (let i = 0; i < send.length; i += 400) {
     console.log('Средние Steam для наблюдения:', await toWorker('/ingest', { kind: 'steam_avg', fetchedAt: now(), fileAt: fresh && i + 400 >= send.length ? fileAt : undefined, items: send.slice(i, i + 400) }));
   }
-  if (fresh && !send.length && fileAt) await toWorker('/ingest', { kind: 'steam_avg', fetchedAt: now(), fileAt, items: [] });
+
   // Все кейсы — для «индекса кейсов» и вечернего поста в канале.
   const cases = [...steamAvg.entries()].filter(([n]) => / Case$/.test(n)).map(([name, v]) => ({ name, ...v }));
-  if (cases.length && !HOME) console.log('Кейсы для канала:', await toWorker('/ingest', { kind: 'cases_stats', fetchedAt: now(), items: cases.slice(0, 200) }));
+  void cases; // «Кейсы для канала» по средним отключены
   // «Коллекции»: динамика цен по каждой коллекции из тех же двух файлов (Steam-прайс + состав ByMykel), без запросов к Steam.
   if (!HOME && steamAvg.size) {
     try {

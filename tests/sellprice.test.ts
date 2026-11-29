@@ -44,7 +44,7 @@ test('приложение: /sellprice — без живого объявлен�
   const init = await signInitData({ auth_date: String(NOW), query_id: 'A', user: JSON.stringify({ id: 6161, first_name: 'E', language_code: 'uk' }) }, 'TEST_TOKEN');
   const r = await (await handleAppApi(new Request(`https://w/app/api/sellprice/${item.id}?cost=5000`, { headers: { 'X-Init-Data': init } }), env, NOW)).json() as { rec: unknown; status: string; url: string };
   assert.equal(r.rec, null);
-  assert.equal(r.status, 'history');
+  assert.equal(r.status, 'no_data', 'средние CSGO Trader отключены — без живого объявления данных нет');
   assert.match(r.url, /steamcommunity\.com\/market\/listings\/730\/Kilowatt%20Case/);
 });
 

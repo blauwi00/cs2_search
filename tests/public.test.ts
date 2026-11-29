@@ -140,35 +140,18 @@ test('автозапуск сборщика: Worker раз в 10 минут за
   assert.equal(calls.length, before);
 });
 
-test('прайс Steam (CSGO Trader): сохраняется для предметов наблюдения, подсказка без своей истории — по нему', async () => {
+test('прайс Steam (CSGO Trader) отключён: средние не запрашиваются и не сохраняются', async () => {
   const d = migratedDb();
   const D = d as unknown as D1Database;
   const env = testEnv(d, { INGEST_SECRET: 'ingest_secret_test_123' });
   await db.storeFx(D, [{ base: 'USD', rateMicro: 40_000_000, rateDate: '2026-11-04', source: 'nbu' }], NOW);
-  await api(env, ALICE, 'watch', 'POST', { names: ['Revolution Case', 'Kilowatt Case'] });
+  await api(env, ALICE, 'watch', 'POST', { names: ['Revolution Case'] });
   const hdr = { 'X-Ingest-Secret': 'ingest_secret_test_123' };
   const items = await (await handleIngest(new Request('https://w/ingest/items', { headers: hdr }), env, NOW)).json() as { needSteamAvg: string[] };
-  assert.deepEqual([...items.needSteamAvg].sort(), ['Kilowatt Case', 'Revolution Case']);
-  const r = await handleIngest(new Request('https://w/ingest', { method: 'POST', headers: hdr, body: JSON.stringify({ kind: 'steam_avg', fetchedAt: NOW, items: [
-    { name: 'Revolution Case', d1: 0.34, d7: 0.38, d30: 0.40, d90: 0.43 },  // продажи за сутки на 15% ниже месяца
-    { name: 'Kilowatt Case', d1: null, d7: null, d30: null, d90: null },   // нет в прайсе — пустая запись, чтобы не спрашивать снова
-    { name: 'Not Watched', d1: 1, d7: 1, d30: 1, d90: 1 },
-  ] }) }), env, NOW);
-  assert.equal(((await r.json()) as { stored: number }).stored, 2);
-  const again = await (await handleIngest(new Request('https://w/ingest/items', { headers: hdr }), env, NOW + 60)).json() as { needSteamAvg: string[] };
-  assert.deepEqual(again.needSteamAvg, [], 'до завтра не спрашиваем');
-  assert.equal((again as unknown as { steamAvgAt: number }).steamAvgAt, 0);
-  await handleIngest(new Request('https://w/ingest', { method: 'POST', headers: hdr, body: JSON.stringify({ kind: 'steam_avg', fetchedAt: NOW, fileAt: NOW - 3600, items: [] }) }), env, NOW);
-  const v = await (await handleIngest(new Request('https://w/ingest/items', { headers: hdr }), env, NOW)).json() as { steamAvgAt: number };
-  assert.equal(v.steamAvgAt, NOW - 3600, 'Worker помнит версию прайса — новую сборщик разошлёт по всем предметам');
-  const w = await api(env, ALICE, 'watch');
-  const rev = w.body.items.find((x: { name: string }) => x.name === 'Revolution Case');
-  assert.equal(rev.advice.action, 'buy');
-  assert.match(rev.advice.reason, /в Steam \(продажи за сутки\) ниже средней цены продаж в Steam за месяц на 15%/);
-  assert.equal(w.body.items.find((x: { name: string }) => x.name === 'Kilowatt Case').advice.action, 'nodata');
-  const item = await api(env, ALICE, `item/${rev.itemId}`);
-  assert.equal(item.body.steamAvg.dayVsMonth, -15, 'только изменение в процентах, без суммы');
-  assert.equal(item.body.steamAvg.d30, undefined, 'сумму средней прайса не отдаём');
+  assert.deepEqual(items.needSteamAvg, []);
+  const r = await handleIngest(new Request('https://w/ingest', { method: 'POST', headers: hdr, body: JSON.stringify({ kind: 'steam_avg', fetchedAt: NOW, items: [{ name: 'Revolution Case', d1: 0.34, d7: 0.38, d30: 0.40, d90: 0.43 }] }) }), env, NOW);
+  assert.equal(((await r.json()) as { stored: number }).stored, 0);
+  assert.equal((d.db.prepare('SELECT COUNT(*) AS n FROM steam_avg').get() as { n: number }).n, 0);
 });
 
 test('автозапуск сборщика: workflow отключён в GitHub (422) — сборщик помечается «не работает» с подсказкой', async () => {

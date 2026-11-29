@@ -33,7 +33,7 @@ test('список и карточка: сводка, фильтры, владе
   d.db.exec(`INSERT INTO user_settings (telegram_id, key, value, updated_at) VALUES (111, 'seen', '1', ${NOW - 7200}), (111, 'tg_username', 'testuser', ${NOW}), (111, 'ref', 'tt', ${NOW}), (222, 'seen', '1', ${NOW - 600})`);
   d.db.exec(`INSERT INTO items (id, market_hash_name, category, created_at) VALUES (1, 'Revolution Case', 'case', 0), (2, 'AK-47 | Redline (Field-Tested)', 'weapon', 0)`);
   d.db.exec(`INSERT INTO steam_inventory (telegram_id, item_id, qty, marketable) VALUES (111, 1, 10, 1), (111, 2, 1, 1)`);
-  d.db.exec(`INSERT INTO steam_avg (item_id, d1, d7, d30, d90, updated_at) VALUES (1, 100, 100, 100, 100, ${NOW}), (2, 2000, 2000, 2000, 2000, ${NOW})`);
+  d.db.exec(`INSERT INTO site_prices (name, json, updated_at) VALUES ('Revolution Case', '{"csfloat":100}', ${NOW}), ('AK-47 | Redline (Field-Tested)', '{"buff163":2000}', ${NOW})`);
   d.db.exec(`INSERT INTO watchlist (telegram_id, item_id, created_at) VALUES (111, 1, ${NOW - 5000})`);
   d.db.exec(`INSERT INTO trades (telegram_id, item_id, quantity, buy_price_kop, buy_platform, buy_date, created_at, updated_at) VALUES (111, 2, 1, 5000, 'steam', '2026-11-09', ${NOW - 4000}, ${NOW - 4000})`);
   const all = await peopleList(D, NOW, 'all', 0);

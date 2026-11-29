@@ -1,5 +1,6 @@
 // Вкладка владельца «Люди»: кто пользуется ботом, что у них в инвентаре и списке, что делали. Только для администратора (проверка в api.ts).
 // Данные уже есть в базе; ник и имя из Telegram — ключи user_settings tg_username / tg_name (удаляются вместе с остальными данными).
+import { SITE_UNIT } from '../core/history.ts';
 import { toKop, type FxRate } from '../currency/nbu.ts';
 
 export type PeopleFilter = 'all' | 'new' | 'steam' | 'list';
@@ -73,9 +74,9 @@ export async function personCard(d: D1Database, now: number, tid: number, usd: F
       LEFT JOIN user_settings un ON un.telegram_id = u.telegram_id AND un.key = 'tg_username'
       LEFT JOIN user_settings nm ON nm.telegram_id = u.telegram_id AND nm.key = 'tg_name'
       WHERE u.telegram_id = ? AND u.is_admin = 0`).bind(tid).first<Record<string, unknown>>(),
-    d.prepare(`SELECT i.market_hash_name AS name, v.qty, v.marketable, COALESCE(a.d1, a.d7) AS unit
-      FROM steam_inventory v JOIN items i ON i.id = v.item_id LEFT JOIN steam_avg a ON a.item_id = v.item_id
-      WHERE v.telegram_id = ? ORDER BY COALESCE(a.d1, a.d7, 0) * v.qty DESC LIMIT 40`).bind(tid).all<{ name: string; qty: number; marketable: number; unit: number | null }>(),
+    d.prepare(`SELECT i.market_hash_name AS name, v.qty, v.marketable, ${SITE_UNIT} AS unit
+      FROM steam_inventory v JOIN items i ON i.id = v.item_id LEFT JOIN site_prices sp ON sp.name = i.market_hash_name
+      WHERE v.telegram_id = ? ORDER BY COALESCE(${SITE_UNIT}, 0) * v.qty DESC LIMIT 40`).bind(tid).all<{ name: string; qty: number; marketable: number; unit: number | null }>(),
     d.prepare(`SELECT i.market_hash_name AS name, w.target_buy_kop AS target FROM watchlist w JOIN items i ON i.id = w.item_id
       WHERE w.telegram_id = ? AND w.active = 1 ORDER BY w.created_at DESC LIMIT 30`).bind(tid).all<{ name: string; target: number | null }>(),
     d.prepare(`SELECT COUNT(*) AS n, SUM(status = 'open') AS open, COALESCE(SUM(sold_quantity), 0) AS sold FROM trades WHERE telegram_id = ?`).bind(tid).first<{ n: number; open: number | null; sold: number }>(),

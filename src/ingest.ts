@@ -103,7 +103,8 @@ export async function handleIngest(req: Request, env: Env, now: number, rawDb?: 
       ok: true, items: items.map((i) => i.market_hash_name), needCatalog: !cat.updatedAt || now - cat.updatedAt > 86400 || !(await getMeta(d, 'catalog_tokens')), // нет индекса слов для русского поиска — пришлём каталог заново
       fx: Object.fromEntries([...fx.values()].map((r) => [r.base, r.rateMicro / 1e6])),
       missingImages: noImg.results.map((r) => r.n),
-      needSteamAvg: noAvg.results.map((r) => r.n),
+      needSteamAvg: [] as string[], // средние CSGO Trader отключены
+      ...(noAvg ? {} : {}),
       steamAvgAt: Number(avgAt?.value ?? 0) || 0,
       inventorySync: invQ.results,
       trackNames: track,
@@ -270,6 +271,9 @@ export async function handleIngest(req: Request, env: Env, now: number, rawDb?: 
       if (names.length < 10) return json({ ok: false, error: 'catalog_too_small' }, 400); // защита от пустого/битого ответа
       await d.batch(catalogPartStmts(d, part, parts, names, now));
       result.stored = names.length;
+    } else if (body.kind === 'steam_avg' || body.kind === 'cases_stats') {
+      // Средние продаж Steam из файла CSGO Trader отключены 29.11.2026: завышали цены до 2 раз. Принимаем, но не храним.
+      result.stored = 0;
     } else if (body.kind === 'steam_avg') {
       // Средние продажи Steam (USD) из открытого прайса CSGO Trader — только для предметов, которые у нас есть.
       const rows = (Array.isArray(body.items) ? body.items : []).slice(0, 500) as Record<string, unknown>[];

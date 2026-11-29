@@ -1,6 +1,7 @@
 // #3: по воскресеньям вечером — «твой инвентарь Steam за неделю: +N». Сравниваем со снимком прошлого воскресенья
 // (цены — средние продажи Steam за сутки из открытого прайса, в долларах; в сообщении — в валюте человека).
 // Первый раз — только текущая оценка и обещание показать изменения через неделю.
+import { SITE_UNIT } from './history.ts';
 import * as db from '../storage/db.ts';
 import { loadUserSettings, nextAllowed } from './audience.ts';
 import { TERMS_VERSION } from './terms.ts';
@@ -63,9 +64,9 @@ export async function jobWeekly(ctx: Ctx): Promise<{ queued: number }> {
   const skip = cands.filter((t) => !users.includes(t));
   const usd = (await db.loadLatestFx(d)).get('USD') ?? null;
   const ph = users.map(() => '?').join(',');
-  const rows = users.length ? (await d.prepare(`SELECT v.telegram_id AS tid, v.item_id AS id, i.market_hash_name AS name, v.qty, COALESCE(a.d1, a.d7) AS unit
-    FROM steam_inventory v JOIN items i ON i.id = v.item_id JOIN steam_avg a ON a.item_id = v.item_id
-    WHERE v.marketable = 1 AND v.telegram_id IN (${ph}) AND COALESCE(a.d1, a.d7) > 0 AND a.updated_at >= ?`).bind(...users, ctx.now - 48 * 3600).all<{ tid: number; id: number; name: string; qty: number; unit: number }>()).results : [];
+  const rows = users.length ? (await d.prepare(`SELECT v.telegram_id AS tid, v.item_id AS id, i.market_hash_name AS name, v.qty, ${SITE_UNIT} AS unit
+    FROM steam_inventory v JOIN items i ON i.id = v.item_id JOIN site_prices sp ON sp.name = i.market_hash_name
+    WHERE v.marketable = 1 AND v.telegram_id IN (${ph}) AND ${SITE_UNIT} > 0 AND sp.updated_at >= ?`).bind(...users, ctx.now - 48 * 3600).all<{ tid: number; id: number; name: string; qty: number; unit: number }>()).results : [];
   const origin = (await d.prepare(`SELECT value FROM meta WHERE key = 'public_origin'`).first<{ value: string }>())?.value ?? null;
   const writes: D1PreparedStatement[] = [];
   const mark = (tid: number, snap: Snap) => d.prepare(`INSERT INTO user_settings (telegram_id, key, value, updated_at) VALUES (?, 'inv_week', ?, ?)

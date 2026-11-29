@@ -396,6 +396,22 @@ html.gold #bgx{display:block;position:fixed;left:-48px;right:-48px;top:-48px;bot
   background:radial-gradient(520px 420px at 78% 12%,rgba(231,178,76,.16),transparent 65%),radial-gradient(460px 400px at 12% 78%,rgba(231,178,76,.09),transparent 65%),
   repeating-linear-gradient(135deg,rgba(231,178,76,.035) 0 1px,transparent 1px 22px)}
 html.gold body{background:#070707}
+
+/* Ценолов 2.0 — инструменты */
+.v2h{display:flex;align-items:center;gap:10px;margin:0 0 12px}.v2h h2{margin:0;font-size:22px;letter-spacing:-.4px}
+.v2back{width:44px;height:44px;flex:none;border:0;border-radius:12px;background:var(--card);color:var(--text);display:grid;place-items:center;transition:transform .09s}.v2back:active{transform:scale(.97)}
+.v2grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:6px}
+.v2tile{display:flex;flex-direction:column;align-items:flex-start;gap:4px;min-height:104px;padding:14px;border-radius:16px;border:1px solid var(--sep);background:var(--card);color:var(--text);text-align:left;font:inherit;transition:transform .09s ease-out}
+.v2tile:active{transform:scale(.97);transition-duration:.13s}.v2tile svg{color:var(--accent);margin-bottom:6px}.v2tile b{font-size:15px}.v2tile small{font-size:12px;color:var(--hint)}
+.v2empty{display:flex;gap:12px;align-items:center}.v2empty svg{flex:none;color:var(--accent);width:32px;height:32px}
+.v2gh{display:flex;gap:10px;align-items:center;margin-bottom:8px}.v2gh .m{min-width:0}.v2gh .n{font-weight:700;font-size:15px}.v2gh .d{font-size:12px;color:var(--hint)}
+.v2num{font-size:30px;font-weight:800;letter-spacing:-.8px;font-variant-numeric:tabular-nums;line-height:1.15;margin:2px 0}
+.eyebrow{font-size:11px;letter-spacing:.8px;text-transform:uppercase;color:var(--hint);margin-top:4px}
+.v2bar{height:10px;border-radius:99px;background:var(--sep);overflow:hidden;margin:12px 0 2px}.v2bar i{display:block;height:100%;width:0;border-radius:99px;background:var(--accent);transition:width .5s cubic-bezier(.2,.8,.2,1)}.v2bar.done i{background:var(--green)}
+.v2rows .kv b{font-variant-numeric:tabular-nums}.v2sc{padding:8px 12px}.v2sr{display:grid;grid-template-columns:52px 1fr auto;gap:8px;padding:7px 0;border-bottom:1px solid var(--sep);font-variant-numeric:tabular-nums}.v2sr:last-of-type{border-bottom:0}
+.v2warn{font-size:13px;line-height:1.45}.v2warn div+div{margin-top:6px}
+.v2in{animation:v2in .2s ease-out both}@keyframes v2in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.v2bar i{transition:none}.v2in{animation:none}.v2tile,.v2back{transition:none}}
 </style>
 </head>
 <body>
@@ -2979,9 +2995,207 @@ function donateSheet() {
     };
   });
 }
+// ---------- Ценолов 2.0: инструменты (этап A — «Моя цель», «Аудит сделки») ----------
+var V2I = {
+  goal: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
+  audit: '<path d="M12 3l8 3v6c0 4-4 7-8 9-4-2-8-5-8-9V6zM8 12l3 3 5-6"/>',
+  back: '<path d="M15 18l-6-6 6-6"/>'
+};
+function v2icon(k) { return '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (V2I[k] || '') + '</svg>'; }
+function v2head(title, sub, back) {
+  return '<div class="v2h">' + (back ? '<button class="v2back" id="v2b" aria-label="Назад">' + v2icon('back') + '</button>' : '') + '<div><h2>' + esc(title) + '</h2>' + (sub ? '<div class="sub" style="margin:0">' + esc(sub) + '</div>' : '') + '</div></div>';
+}
+function v2wireBack(fn) { var b = $('#v2b'); if (b) b.onclick = function () { haptic(); fn(); }; }
+function v2key() { return 'k_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10); }
+function v2pct(bp) { return (bp > 0 ? '+' : bp < 0 ? '−' : '') + String(Math.abs(Math.round(bp / 10) / 10)).replace('.', ',') + '%'; }
+// Полоса прогресса: плавно от 0 до значения (без движения при «уменьшить движение»).
+function v2bars() {
+  Array.prototype.forEach.call(document.querySelectorAll('.v2bar i[data-w]'), function (el) {
+    var w = el.getAttribute('data-w') + '%';
+    if (RM) { el.style.width = w; return; }
+    requestAnimationFrame(function () { requestAnimationFrame(function () { el.style.width = w; }); });
+  });
+}
+function toolsSheet() {
+  var tile = function (id, ic, n, d) { return '<button class="v2tile" id="' + id + '">' + v2icon(ic) + '<b>' + n + '</b><small>' + d + '</small></button>'; };
+  sheet(v2head('Инструменты', 'Расчёты на реальных ценах бота') +
+    '<div class="sec">Мои деньги</div><div class="v2grid">' + tile('t-goal', 'goal', 'Моя цель', 'Накопление на скин') + '</div>' +
+    '<div class="sec">Лаборатория</div><div class="v2grid">' + tile('t-audit', 'audit', 'Аудит сделки', 'Посчитать до покупки') + '</div>' +
+    '<div class="note">Инструменты только считают: бот ничего не покупает и не продаёт сам. Остальные инструменты добавим, когда для них будет достаточно настоящих данных.</div>');
+  $('#t-goal').onclick = function () { haptic(); goalsSheet(); };
+  $('#t-audit').onclick = function () { haptic(); auditSheet(); };
+}
+// ---------- Моя цель ----------
+function goalsSheet() {
+  sheet(v2head('Моя цель', 'Накопление на скин', true) + '<div class="skel"></div><div class="skel" style="height:140px"></div>');
+  v2wireBack(toolsSheet);
+  api('goals').then(function (r) {
+    var h = v2head('Моя цель', 'Накопление на скин', true);
+    if (!r.goals.length) h += '<div class="card v2empty">' + v2icon('goal') + '<div><b>Целей пока нет</b><div class="mut" style="font-size:13px">Выбери скин — бот покажет, сколько осталось накопить по его текущей цене.</div></div></div>';
+    h += r.goals.map(function (g, i) {
+      var p = g.progress, q = g.quote, nm = splitName(g.name);
+      var money = g.wallet === 'steam' ? 'Баланс Steam' : 'Внешние деньги';
+      var c = '<div class="card v2goal" data-gi="' + i + '"><div class="v2gh">' + pic(g.img, '🎯') + '<div class="m"><div class="n">' + esc(nm.base) + '</div><div class="d">' + (nm.wear ? esc(nm.wear) + ' · ' : '') + money + '</div></div></div>';
+      c += '<div class="v2num">' + (q ? uah(q.kop) : '—') + '</div><div class="mut" style="font-size:12px">' + (q ? 'Цена сейчас: ' + esc(q.sourceName) + ', ' + ago(q.at) : 'Цены пока нет — бот добавил предмет в сбор цен, она появится в течение пары часов') + '</div>';
+      if (p.pctBp != null) c += '<div class="v2bar' + (p.done ? ' done' : '') + '" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + Math.round(p.pctBp / 100) + '"><i data-w="' + (p.pctBp / 100) + '"></i></div>';
+      c += '<div class="card" style="margin:10px 0 0;padding:4px 12px">' +
+        kv(g.wallet === 'steam' ? 'Баланс Steam' : 'Накоплено', p.eligibleKop != null ? uah(p.eligibleKop) : (g.wallet === 'steam' ? (g.steam && g.steam.mismatch ? 'расходится со Steam — обнови' : 'не вписан') : '—')) +
+        kv('Осталось', p.done ? '<span class="pos">цель достигнута ✓</span>' : p.leftKop != null ? uah(p.leftKop) : '—') +
+        (p.priceMoveKop != null && g.baseAt && p.priceMoveKop !== 0 ? kv('Цена с ' + new Date(g.baseAt * 1000).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }), '<span class="' + (p.priceMoveKop > 0 ? 'neg' : 'pos') + '">' + uah(p.priceMoveKop, true) + ' (' + v2pct(p.priceMoveBp) + ')</span>') : '') + '</div>';
+      if (g.uniquePriced) c += '<div class="mut" style="font-size:12px;margin-top:6px">Цена зависит от экземпляра (паттерн, фаза, float) — это ориентир.</div>';
+      c += '<div class="btns" style="margin-top:10px">' + (g.wallet === 'cash' ? '<button class="btn" data-gd="' + i + '">＋ Добавить накопление</button>' : '<button class="btn" data-gb="' + i + '">Обновить баланс Steam</button>') + '</div>' +
+        '<div class="btns"><button class="btn sec2" data-gp="' + i + '">Цены и график</button><button class="btn sec2" data-gx="' + i + '">Убрать цель</button></div></div>';
+      return c;
+    }).join('');
+    if (r.goals.length < r.limit) h += '<button class="btn" id="g-new">' + (r.goals.length ? '＋ Ещё цель' : 'Выбрать цель') + '</button>';
+    h += '<div class="note">Считаются только деньги: баланс Steam (для цели в Steam) или то, что ты отложил сам. Оценка инвентаря и будущая прибыль в накопления не входят. Изменение цены цели показано отдельно — это не пополнение.</div>';
+    sheet(h); v2wireBack(toolsSheet); v2bars();
+    if (r.goals.some(function (g) { return g.progress.done && g.doneAt && Date.now() / 1000 - g.doneAt < 120; })) haptic('ok');
+    var at = function (el, a) { return r.goals[+el.getAttribute(a)]; };
+    Array.prototype.forEach.call(document.querySelectorAll('[data-gd]'), function (b) { b.onclick = function () { haptic(); goalDeposit(at(b, 'data-gd')); }; });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-gb]'), function (b) { b.onclick = function () { haptic(); balanceSheet(); }; });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-gp]'), function (b) { b.onclick = function () { haptic(); openByName(at(b, 'data-gp').name); }; });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-gx]'), function (b) {
+      b.onclick = function () {
+        var g = at(b, 'data-gx');
+        if (b.getAttribute('data-sure') !== '1') { b.setAttribute('data-sure', '1'); b.textContent = 'Точно убрать?'; return; }
+        b.disabled = true;
+        api('goals/' + g.id + '/archive', { method: 'POST', body: {} }).then(function () { haptic(); goalsSheet(); }).catch(function (e) { b.disabled = false; toast(e.message); });
+      };
+    });
+    if ($('#g-new')) $('#g-new').onclick = function () { haptic(); goalNew(); };
+  }).catch(function (e) { toast(e.message); toolsSheet(); });
+}
+function goalNew() {
+  var st = { name: null, wallet: 'steam' };
+  sheet(v2head('Новая цель', 'Какой скин хочешь накопить', true) +
+    '<label class="f"><span>Предмет</span><input id="gn-q" placeholder="Например: AK-47 Slate или керамбит" autocomplete="off"></label><div id="gn-r"></div><div id="gn-sel"></div>' +
+    '<div class="sec">На какие деньги копишь</div><div class="seg" id="gn-w"><button data-w="steam" class="on">Баланс Steam</button><button data-w="cash">Внешние деньги</button></div>' +
+    '<div class="mut" style="font-size:12px;margin:6px 2px 0" id="gn-wn">Баланс Steam можно потратить только в Steam: цель считается по цене Steam.</div>' +
+    '<button class="btn" id="gn-ok" disabled>Создать цель</button>');
+  v2wireBack(goalsSheet);
+  Array.prototype.forEach.call(document.querySelectorAll('#gn-w button'), function (b) {
+    b.onclick = function () {
+      haptic(); st.wallet = b.getAttribute('data-w');
+      Array.prototype.forEach.call(document.querySelectorAll('#gn-w button'), function (x) { x.classList.toggle('on', x === b); });
+      $('#gn-wn').textContent = st.wallet === 'steam' ? 'Баланс Steam можно потратить только в Steam: цель считается по цене Steam.' : 'Деньги на карте: цель считается по самому дешёвому объявлению на площадках, накопления вписываешь сам.';
+    };
+  });
+  v2search($('#gn-q'), $('#gn-r'), function (n, img) {
+    st.name = n; var nm = splitName(n);
+    $('#gn-sel').innerHTML = '<div class="row">' + pic(img, '🎯') + '<div class="m"><div class="n">' + esc(nm.base) + '</div><div class="d">' + (nm.wear ? esc(nm.wear) : 'выбранный вариант') + '</div></div><span class="pos">✓</span></div>';
+    $('#gn-ok').disabled = false;
+  });
+  $('#gn-ok').onclick = function () {
+    if (!st.name) return toast('Выбери предмет из поиска');
+    $('#gn-ok').disabled = true;
+    api('goals', { method: 'POST', body: { name: st.name, wallet: st.wallet } }).then(function () { haptic('ok'); goalsSheet(); }).catch(function (e) { $('#gn-ok').disabled = false; toast(e.message); });
+  };
+}
+// Поиск предмета (общий для инструментов): точные варианты из каталога, выбор по нажатию.
+function v2search(inp, box, onPick) {
+  var t = 0;
+  inp.oninput = function () {
+    clearTimeout(t); var q = inp.value.trim();
+    if (q.length < 2) { box.innerHTML = ''; return; }
+    t = setTimeout(function () {
+      api('search?q=' + encodeURIComponent(q)).then(function (r) {
+        if (inp.value.trim() !== q) return;
+        box.innerHTML = r.results.length ? r.results.slice(0, 6).map(function (n, i) { var nm = splitName(n); return '<div class="row" data-sr="' + i + '">' + pic((r.images || {})[n], '') + '<div class="m"><div class="n">' + esc(nm.base) + '</div><div class="d">' + (nm.wear ? esc(nm.wear) : '&nbsp;') + '</div></div><span class="mut">›</span></div>'; }).join('') : '<div class="mut" style="font-size:13px;padding:6px 2px">Ничего не нашлось. Попробуй по-английски или короче.</div>';
+        Array.prototype.forEach.call(box.querySelectorAll('[data-sr]'), function (el) { el.onclick = function () { haptic(); var n = r.results[+el.getAttribute('data-sr')]; box.innerHTML = ''; inp.value = splitName(n).base; onPick(n, (r.images || {})[n]); }; });
+      }).catch(function () {});
+    }, 250);
+  };
+}
+function goalDeposit(g) {
+  var key = v2key();
+  sheet(v2head('Добавить накопление', splitName(g.name).base, true) +
+    '<div class="seg" id="gd-s"><button data-s="1" class="on">Отложил</button><button data-s="-1">Потратил</button></div>' +
+    '<div class="grid2" style="margin-top:10px"><label class="f" style="margin:0"><span>Сумма</span><input id="gd-a" inputmode="decimal" placeholder="0"></label><label class="f" style="margin:0"><span>Валюта</span>' + curSelect('gd-c', 'goal') + '</label></div>' +
+    '<label class="f"><span>Заметка (необязательно)</span><input id="gd-n" maxlength="80" placeholder="например: зарплата"></label>' +
+    '<button class="btn" id="gd-ok">Записать</button><div class="note">Записи не удаляются: ошибся — запиши такую же сумму как «Потратил».</div>');
+  v2wireBack(goalsSheet);
+  var sign = 1;
+  Array.prototype.forEach.call(document.querySelectorAll('#gd-s button'), function (b) { b.onclick = function () { haptic(); sign = +b.getAttribute('data-s'); Array.prototype.forEach.call(document.querySelectorAll('#gd-s button'), function (x) { x.classList.toggle('on', x === b); }); }; });
+  $('#gd-ok').onclick = function () {
+    var k = toKopIn($('#gd-a').value, $('#gd-c').value);
+    if (!(k > 0)) return toast('Впиши сумму');
+    $('#gd-ok').disabled = true;
+    api('goals/' + g.id + '/deposit', { method: 'POST', body: { amountKop: sign * k, key: key, note: $('#gd-n').value } })
+      .then(function () { haptic('ok'); goalsSheet(); }).catch(function (e) { $('#gd-ok').disabled = false; toast(e.message); });
+  };
+}
+// ---------- Аудит сделки ----------
+var V2_MK = [['steam', 'Steam'], ['skinport', 'Skinport'], ['csgomarket', 'Market.CSGO'], ['waxpeer', 'Waxpeer'], ['lisskins', 'LIS-SKINS']];
+function auditSheet(prefill) {
+  var st = { name: prefill || null };
+  var opts = function (list, sel) { return list.map(function (x) { return '<option value="' + x[0] + '"' + (x[0] === sel ? ' selected' : '') + '>' + x[1] + '</option>'; }).join(''); };
+  sheet(v2head('Аудит сделки', 'Посчитать до покупки', true) +
+    '<label class="f"><span>Предмет или ссылка на лот Steam</span><input id="au-q" placeholder="Название или https://steamcommunity.com/market/listings/730/…" autocomplete="off"' + (prefill ? ' value="' + esc(splitName(prefill).base) + '"' : '') + '></label><div id="au-r"></div><div id="au-sel"></div>' +
+    '<div class="grid2"><label class="f" style="margin:0"><span>Цена покупки</span><input id="au-b" inputmode="decimal" placeholder="0"></label><label class="f" style="margin:0"><span>Валюта</span>' + curSelect('au-c', 'audit') + '</label></div>' +
+    '<div class="grid2"><label class="f"><span>Где покупаешь</span><select id="au-ba">' + opts(V2_MK.concat([['other', 'Другое']]), 'skinport') + '</select></label><label class="f"><span>Где продашь</span><select id="au-sa">' + opts(V2_MK, 'steam') + '</select></label></div>' +
+    '<label class="f"><span>Своя цена продажи (необязательно)</span><input id="au-s" inputmode="decimal" placeholder="по текущей цене площадки"></label>' +
+    '<div class="kv" id="au-cw" style="align-items:center;display:none"><span>Вывожу деньги на карту</span><label class="sw"><input type="checkbox" id="au-co"><b></b></label></div>' +
+    '<button class="btn" id="au-ok">Проверить сделку</button><div id="au-res"></div>');
+  v2wireBack(toolsSheet);
+  var syncCash = function () { $('#au-cw').style.display = $('#au-sa').value === 'steam' ? 'none' : ''; };
+  $('#au-sa').onchange = syncCash; syncCash();
+  v2search($('#au-q'), $('#au-r'), function (n, img) { st.name = n; var nm = splitName(n); $('#au-sel').innerHTML = '<div class="row">' + pic(img, '') + '<div class="m"><div class="n">' + esc(nm.base) + '</div><div class="d">' + (nm.wear ? esc(nm.wear) : '') + '</div></div><span class="pos">✓</span></div>'; });
+  var req = function () {
+    var q = $('#au-q').value.trim(), cur = $('#au-c').value;
+    var b = { buyKop: toKopIn($('#au-b').value, cur), buyAt: $('#au-ba').value, sellAt: $('#au-sa').value, cashOut: $('#au-sa').value !== 'steam' && $('#au-co').checked };
+    var s = $('#au-s').value.trim(); if (s) b.sellKop = toKopIn(s, cur);
+    if (/^https?:\/\//i.test(q)) b.url = q; else b.name = st.name;
+    return b;
+  };
+  $('#au-ok').onclick = function () {
+    var b = req();
+    if (!b.url && !b.name) return toast('Выбери предмет из поиска или вставь ссылку');
+    if (b.buyKop == null || isNaN(b.buyKop) || b.buyKop < 0) return toast('Впиши цену покупки');
+    $('#au-ok').disabled = true; $('#au-res').innerHTML = '<div class="skel" style="height:160px;margin-top:12px"></div>';
+    api('deal-audit', { method: 'POST', body: b }).then(function (r) {
+      $('#au-ok').disabled = false; st.name = r.name; st.last = b; auditReport(r);
+    }).catch(function (e) { $('#au-ok').disabled = false; $('#au-res').innerHTML = ''; toast(e.message); });
+  };
+  function auditReport(r) {
+    var x = r.result, m = x.market, nm = splitName(r.name);
+    var h = '<div class="card v2rep" style="margin-top:12px"><div class="v2gh">' + pic(r.img, '') + '<div class="m"><div class="n">' + esc(nm.base) + '</div><div class="d">' + (nm.wear ? esc(nm.wear) + ' · ' : '') + 'продажа: ' + esc(x.sellAtName) + '</div></div></div>';
+    if (x.resultKop != null) h += '<div class="eyebrow">Чистый результат</div><div class="v2num ' + (x.resultKop >= 0 ? 'pos' : 'neg') + '">' + uah(x.resultKop, true) + '</div><div class="mut" style="font-size:12px">' + (x.roiBp != null ? v2pct(x.roiBp) + ' к цене покупки' : '') + (x.quality === 'partial' ? ' · данные неполные' : '') + '</div>';
+    else h += '<div class="v2num mut" style="font-size:20px">Итог посчитать нельзя</div>';
+    var rows = [];
+    rows.push(['Продажа', x.sellKop != null ? uah(x.sellKop) + '<div class="mut" style="font-size:11px;font-weight:400">' + (x.sellSource === 'user' ? 'твоя цена' : 'самое дешёвое объявление сейчас') + '</div>' : '—']);
+    rows.push(['Комиссия ' + esc(x.sellAtName), x.feeKop != null ? '−' + uah(x.feeKop) + (x.feeBp != null ? ' (' + (x.feeBp / 100) + '%)' : '') : '—']);
+    if (x.withdrawKop != null) rows.push(['Вывод на карту', '−' + uah(x.withdrawKop) + ' (' + (x.withdrawBp / 100) + '%)']);
+    rows.push(['Получишь', x.netKop != null ? '<b>' + uah(x.netKop) + '</b>' : '—']);
+    rows.push(['Покупка', '−' + uah(r.input.buyKop)]);
+    h += '<div class="v2rows">' + rows.map(function (q) { return kv(q[0], q[1]); }).join('') + '</div></div>';
+    if (x.scenarios.length) {
+      h += '<div class="sec">Если цена продажи изменится</div><div class="card v2sc">' + x.scenarios.map(function (s) {
+        return '<div class="v2sr"><span>' + (s.pct > 0 ? '+' : s.pct < 0 ? '−' : '') + Math.abs(s.pct) + '%</span><span class="mut">' + uahShort(s.sellKop) + '</span><b class="' + (s.resultKop == null ? 'mut' : s.resultKop >= 0 ? 'pos' : 'neg') + '">' + (s.resultKop == null ? '—' : uah(s.resultKop, true)) + '</b></div>';
+      }).join('') + '<div class="mut" style="font-size:12px;margin-top:6px">Это сценарии «что если», а не прогноз.</div></div>';
+    }
+    var liq = { high: 'высокая', mid: 'средняя', low: 'низкая', unknown: 'нет данных' }[m.liquidity];
+    h += '<div class="sec">Рынок</div><div class="card" style="padding:4px 12px">' +
+      (m.buyRefKop != null ? kv('Цена на площадке покупки', uah(m.buyRefKop) + (m.buyVsMarketBp != null && m.buyVsMarketBp !== 0 ? ' <span class="' + (m.buyVsMarketBp > 0 ? 'neg' : 'pos') + '">(ты ' + (m.buyVsMarketBp > 0 ? 'дороже' : 'дешевле') + ' на ' + v2pct(Math.abs(m.buyVsMarketBp)).replace('+', '') + ')</span>' : '')) : '') +
+      (m.medianKop != null ? kv('Steam, медиана за сутки', uah(m.medianKop)) : '') +
+      kv('Ликвидность', liq + (m.volume24h != null ? ' · ' + m.volume24h + ' продаж в Steam за сутки' : '')) +
+      (x.fresh.length ? kv('Свежесть цен', x.fresh.map(function (f) { return esc(f.what) + ': ' + ago(f.at); }).join('<br>')) : '') + '</div>';
+    if (x.warnings.length) h += '<div class="card v2warn">' + x.warnings.map(function (w) { return '<div>⚠️ ' + esc(w) + '</div>'; }).join('') + '</div>';
+    h += '<details class="more"><summary><span class="chev">›</span> Показать расчёт</summary><div class="note">Получишь = цена продажи − комиссия площадки' + (x.withdrawKop != null ? ' − комиссия вывода' : '') + '. Итог = получишь − цена покупки. Комиссия Steam — по его алгоритму с округлением (5% Steam + 10% CS2, минимум по 1 копейке). Разница цен без комиссий прибылью не считается.</div></details>';
+    h += '<div class="btns"><button class="btn sec2" id="au-sv">Сохранить</button><button class="btn sec2" id="au-go">К предмету</button></div><div class="note">Справка, а не совет. Цены объявлений меняются, проверь на сайте перед сделкой.</div>';
+    var box = $('#au-res'); box.innerHTML = h;
+    if (!RM) Array.prototype.forEach.call(box.querySelectorAll('.v2rows .kv, .v2sr'), function (el, i) { el.style.animationDelay = Math.min(i, 8) * 40 + 'ms'; el.classList.add('v2in'); });
+    try { box.scrollIntoView({ behavior: RM ? 'auto' : 'smooth', block: 'start' }); } catch (e) {}
+    $('#au-go').onclick = function () { haptic(); openByName(r.name); };
+    $('#au-sv').onclick = function () {
+      $('#au-sv').disabled = true;
+      api('deal-audit/save', { method: 'POST', body: st.last.url ? st.last : st.last }).then(function () { haptic('ok'); $('#au-sv').textContent = 'Сохранено ✓'; }).catch(function (e) { $('#au-sv').disabled = false; toast(e.message); });
+    };
+  }
+}
 function more() {
   var row = function (id, ic, n, d) { return '<div class="row" id="' + id + '"><div class="ic">' + ic + '</div><div class="m"><div class="n">' + n + '</div><div class="d">' + d + '</div></div><div class="mut">›</div></div>'; };
-  view.innerHTML = '<div class="grp">' + row('m-invite', '🎁', 'Пригласить друга', 'Отправь ссылку на бота — откроется у друга в Telegram') + '</div><div class="grp">' +
+  view.innerHTML = '<div class="grp">' + row('m-tools', '🧰', 'Инструменты', 'Моя цель, аудит сделки — расчёты на реальных ценах') + '</div><div class="grp">' + row('m-invite', '🎁', 'Пригласить друга', 'Отправь ссылку на бота — откроется у друга в Telegram') + '</div><div class="grp">' +
     row('m-set', '⚙️', 'Настройки', 'Валюта, пороги прибыли, уведомления, тихие часы') +
     row('m-bal', '💳', 'Баланс Steam', state.bal ? 'Сейчас ' + uahShort(state.bal.kop) + ' — бот подбирает идеи под него' : 'Впиши — бот покажет идеи, на которые хватит') +
     row('m-sites', '🛒', 'Площадки', 'Где покупать и продавать, рейтинг сайтов') +
@@ -2996,6 +3210,7 @@ function more() {
   };
   if ($('#m-people')) $('#m-people').onclick = function () { haptic(); peopleScreen(); };
   if ($('#m-own')) $('#m-own').onclick = function () { haptic(); menu([['🛠', 'Панель владельца', 'Пользователи, Steam, домашний агент', ownerPanel], ['🏠', 'Домашний агент', 'Цены Steam с твоего компьютера, пока он включён', agentSheet], ['📣', 'Продвижение бесплатно', 'План рекламы бота, что уже сделано', promoSheet], ['🔗', 'Рефералки', 'Ссылки и промокоды сайтов — раз в день в канал', refsSheet], ['🩺', 'Состояние системы', 'Источники, сборщик, курсы, ошибки', status]]); };
+  $('#m-tools').onclick = function () { haptic(); toolsSheet(); };
   $('#m-set').onclick = function () { haptic(); settings(); };
   $('#m-invite').onclick = function () { haptic(); inviteFriend(); };
   $('#m-sites').onclick = function () { haptic(); sitesSheet(); };

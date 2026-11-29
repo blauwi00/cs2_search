@@ -1,9 +1,9 @@
 // Домашний агент «Ценолова»: берёт свежую версию сборщика из GitHub и запускает его в режиме «только Steam».
 // Запускается планировщиком Windows раз в 10 минут (см. install.ps1). Ничего не покупает, пароль Steam не нужен.
 import { writeFileSync, existsSync, statSync, readFileSync } from 'node:fs';
-const BASE = 'https://raw.githubusercontent.com/blauwi00/cs2_search/main/.github/scripts/';
+const BASE = 'https://raw.githubusercontent.com/blauwi00/cs2_search/main/collector/';
 // Все файлы сборщика, которые нужны агенту (новые добавляются сюда — и сам update.mjs обновляется при каждом запуске).
-for (const f of ['collect.mjs', 'inspect.mjs', 'patchnotes.mjs', 'caseev.mjs']) {
+for (const f of ["collect.mjs","caseev.mjs","catalogtokens.mjs","collections.mjs","extranews.mjs","inspect.mjs","marketweek.mjs","newsscore.mjs","patchnotes.mjs","reellog.mjs","snapshot.mjs"]) {
   try {
     const r = await fetch(BASE + f, { headers: { 'Cache-Control': 'no-cache' } });
     if (r.ok) { const t = await r.text(); if (t.length > 500) writeFileSync(f, t); }

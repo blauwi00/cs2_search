@@ -7,7 +7,7 @@ import { nowSec } from './utils/time.ts';
 import { handleChart } from './chart.ts';
 import { handleIngest } from './ingest.ts';
 import { handleAppApi } from './webapp/api.ts';
-import APP_HTML from './webapp/app.html';
+import APP_HTML from './visual/index.ts';
 let etag: string | null = null;
 /** Отпечаток версии приложения (меняется с каждой выкладкой) — для кэша браузера. */
 function appEtag(): string {

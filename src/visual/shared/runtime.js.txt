@@ -1,0 +1,293 @@
+(function(){
+'use strict';
+var tg = window.Telegram && window.Telegram.WebApp;
+if (tg) { tg.ready(); tg.expand(); try { tg.setHeaderColor('secondary_bg_color'); tg.setBackgroundColor('secondary_bg_color'); } catch (e) {} }
+// Свайп вниз внутри окон (ошибки, настройки) прокручивает окно, а не сворачивает приложение (Telegram 7.7+).
+if (tg && tg.disableVerticalSwipes) { try { tg.disableVerticalSwipes(); } catch (e) {} }
+// Полноэкранный режим Telegram: сверху часы и кнопки Telegram — сдвигаем шапку на их высоту.
+function applySafeTop() {
+  if (!tg) return;
+  var a = tg.safeAreaInset || {}, c = tg.contentSafeAreaInset || {};
+  var top = (a.top || 0) + (c.top || 0);
+  var v = top ? top + 'px' : (tg.isFullscreen ? 'calc(env(safe-area-inset-top) + 48px)' : '');
+  if (v) document.documentElement.style.setProperty('--safe-top', v); else document.documentElement.style.removeProperty('--safe-top');
+}
+if (tg && tg.onEvent) { ['safeAreaChanged', 'contentSafeAreaChanged', 'fullscreenChanged', 'viewportChanged'].forEach(function (ev) { try { tg.onEvent(ev, applySafeTop); } catch (e) {} }); }
+applySafeTop();
+var INIT = tg ? tg.initData : '';
+var $ = function (s, r) { return (r || document).querySelector(s); };
+var view = $('#view');
+var state = { tab: 'home', ideas: 'recs', invTab: 'mine', mkAct: 'all', edit: false, sel: {}, dealOrder: 'spread', dealSrc: 'all', mkCat: 'all', cache: {} };
+
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+// Все суммы приходят в копейках гривны; показываем и вводим в валюте человека (CUR — из ответа сервера).
+var CUR = { code: 'UAH', sign: '₴', per: 1 };
+// Курсы (грн за единицу) — чтобы вводить суммы в валюте сайта или кошелька Steam, а не только в валюте бота.
+var FX = { UAH: 1 };
+var CUR_SIGN = { UAH: '₴', USD: '$', EUR: '€', PLN: 'zł', RUB: '₽', KZT: '₸', GBP: '£' };
+function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* без памяти */ } }
+
+// ---------- Темы оформления: своя палитра вместо цветов Telegram. «tg» — как в Telegram. ----------
+var THEMES = {
+  gold: { name: 'Золото', bg2: '#070707', bg: '#0c0c0c', card: '#121212', text: '#f3f1ea', hint: '#8f8a7d', link: '#e7b24c', accent: '#e7b24c', at: '#1a1305', green: '#8fd16a', red: '#ff5d5d', grad: 'linear-gradient(135deg,#f6d98a,#e7b24c 45%,#a8741f)', glow: '#c8902e' },
+};
+var THEME_VARS = { bg2: '--bg2', bg: '--bg', card: '--card', text: '--text', hint: '--hint', link: '--link', accent: '--accent', at: '--accent-t', green: '--green', red: '--red', grad: '--grad', glow: '--glow' };
+function applyTheme(key) {
+  var t = THEMES[key] ? key : 'gold', th = THEMES[t], r = document.documentElement;
+  Object.keys(THEME_VARS).forEach(function (k) { if (th[k]) r.style.setProperty(THEME_VARS[k], th[k]); else r.style.removeProperty(THEME_VARS[k]); });
+  r.classList.toggle('th', t !== 'tg');
+  r.classList.toggle('gold', t === 'gold');
+  try {
+    if (tg && tg.setHeaderColor) { if (t === 'tg') { tg.setHeaderColor('secondary_bg_color'); tg.setBackgroundColor('secondary_bg_color'); } else { tg.setHeaderColor(th.bg2); tg.setBackgroundColor(th.bg2); if (tg.setBottomBarColor) tg.setBottomBarColor(th.bg2); } }
+  } catch (e) { /* старый Telegram — цвета шапки не меняются */ }
+  return t;
+}
+// Одна тема — «Золото» (выбор тем убран по решению владельца).
+var THEME = applyTheme('gold');
+/** Выбор валюты для поля ввода; key — что запомнить (например, сайт продажи). */
+function curSelect(id, key) {
+  var def = (key && lsGet('cur_' + key)) || CUR.code;
+  if (!FX[def]) def = CUR.code;
+  return '<select id="' + id + '" class="cursel" style="width:auto;padding:8px 10px">' + Object.keys(FX).map(function (c) { return '<option value="' + c + '"' + (c === def ? ' selected' : '') + '>' + (CUR_SIGN[c] || c) + ' ' + c + '</option>'; }).join('') + '</select>';
+}
+/** Сумма в выбранной валюте → копейки бота (гривны). */
+/** Сумма из поля ввода: «1 234,56», «1.234,56», «1,234.56», «1.200» (= 1200), «12,5». Последний из «,» и «.» — дробная часть,
+ *  если после него 1–2 цифры; одиночный разделитель с ровно 3 цифрами после — разделитель тысяч. null — пусто, NaN — не число. */
+function parseAmt(v) {
+  v = String(v == null ? '' : v).replace(/[^\d,.]/g, '');
+  if (v === '') return null;
+  var i = Math.max(v.lastIndexOf(','), v.lastIndexOf('.')), frac = i >= 0 ? v.slice(i + 1) : '';
+  var dec = i >= 0 && frac.length > 0 && frac.length <= 2 && /^\d+$/.test(frac);
+  var whole = (dec ? v.slice(0, i) : v).replace(/[,.]/g, '');
+  if (whole === '' && !dec) return NaN;
+  var n = parseFloat((whole || '0') + (dec ? '.' + frac : ''));
+  return isNaN(n) ? NaN : n;
+}
+function toKopIn(v, code) { var n = parseAmt(v); return n == null || isNaN(n) ? n : Math.round(n * 100 * (FX[code] || CUR.per)); }
+function unitsIn(k, code) { return k == null ? '' : String(+(k / 100 / (FX[code] || CUR.per)).toFixed(2)).replace('.', ','); }
+var NO_CENTS = { JPY: 1, KRW: 1, HUF: 1, KZT: 1, ARS: 1 };
+/** Сумма в валюте, выбранной для площадки (💱 Валюта площадок); не выбрана — в валюте бота. */
+function siteMoney(k, key, short) {
+  var code = lsGet('cur_' + key), save = CUR;
+  if (code && FX[code] && code !== CUR.code) CUR = { code: code, sign: CUR_SIGN[code] || code, per: FX[code] };
+  try { return money(k, false, short); } finally { CUR = save; }
+}
+var SITE_LIST = [['steam', 'Steam'], ['skinport', 'Skinport'], ['csfloat', 'CSFloat'], ['csgomarket', 'Market.CSGO'], ['csmoney', 'CS.MONEY'], ['waxpeer', 'Waxpeer'], ['lisskins', 'LIS-SKINS'], ['buffmarket', 'BUFF Market'], ['skinbaron', 'SkinBaron'], ['csdeals', 'CS.Deals'], ['tradeit', 'Tradeit.gg'], ['dmarket', 'DMarket']];
+function siteCurSheet(after) {
+  var h = '<h2>💱 Валюта площадок</h2><div class="sub">Например: Steam — в гривнах, Skinport — в злотых. Цены этих площадок будут показаны в выбранной валюте (по курсу НБУ), и в ней же бот спросит суммы при продаже.</div><div class="card" style="padding:2px 14px">';
+  h += SITE_LIST.map(function (x) {
+    var cur = lsGet('cur_' + x[0]) || '';
+    return '<div class="kv" style="align-items:center"><span>' + esc(x[1]) + '</span><select data-sc="' + x[0] + '" style="width:auto;padding:6px 8px"><option value="">как в боте (' + esc(CUR.code) + ')</option>' +
+      Object.keys(FX).map(function (c) { return '<option value="' + c + '"' + (c === cur ? ' selected' : '') + '>' + (CUR_SIGN[c] || c) + ' ' + c + '</option>'; }).join('') + '</select></div>';
+  }).join('') + '</div><button class="btn" id="scok">Готово</button>';
+  sheet(h);
+  Array.prototype.forEach.call(document.querySelectorAll('[data-sc]'), function (el) { el.onchange = function () { var k = 'cur_' + el.getAttribute('data-sc'); if (el.value) lsSet(k, el.value); else { try { localStorage.removeItem(k); } catch (e) { /* нет памяти */ } } }; });
+  $('#scok').onclick = function () { closeSheet(); if (after) after(); };
+}
+function money(k, sign, short) {
+  if (k == null || isNaN(k)) return '—';
+  var v = k / 100 / CUR.per, a = Math.abs(v);
+  var dec = (short && a >= 1000) || a >= 1000 || NO_CENTS[CUR.code] ? 0 : 2;
+  var str = a.toFixed(dec); if (dec === 0 && a > 0 && +str === 0) str = a.toFixed(2);
+  var p = str.split('.');
+  var body = p[0].replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + (p[1] ? ',' + p[1] : '');
+  return (v < 0 && +str !== 0 ? '−' : (sign && v > 0 ? '+' : '')) + body + ' ' + CUR.sign;
+}
+function uah(k, sign) { return money(k, sign, false); }
+function uahShort(k) { return money(k, false, true); }
+/** Копейки → число в валюте для поля ввода ("12,5"). */
+function units(k) { return k == null ? '' : String(+(k / 100 / CUR.per).toFixed(2)).replace('.', ','); }
+function pct(bp, sign) { if (bp == null) return '—'; var v = bp / 100; return (v > 0 && sign !== false ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(1).replace('.', ',') + '%'; }
+function cls(v) { return v == null ? 'mut' : v > 0 ? 'pos' : v < 0 ? 'neg' : 'mut'; }
+function ago(t) { if (!t) return 'нет данных'; var d = Math.max(0, Date.now() / 1000 - t); if (d < 60) return 'только что'; if (d < 3600) return Math.floor(d / 60) + ' мин назад'; if (d < 86400) return Math.floor(d / 3600) + ' ч назад'; return Math.floor(d / 86400) + ' дн назад'; }
+function haptic(t) { try { tg && tg.HapticFeedback && (t === 'ok' ? tg.HapticFeedback.notificationOccurred('success') : tg.HapticFeedback.impactOccurred('light')); } catch (e) {} }
+/** Текст ошибки для человека: сообщения бота (по-русски) — как есть, технические — «не получилось». */
+function errText(e) {
+  var m = String((e && e.message) || e || '');
+  return /[а-яё]/i.test(m) ? m : 'Не получилось загрузить — проверь интернет и попробуй ещё раз';
+}
+function toast(msg) { var t = $('#toast'); t.textContent = errText(msg); t.classList.add('on'); clearTimeout(t._h); t._h = setTimeout(function () { t.classList.remove('on'); }, 2400); }
+function openLink(u) { if (!u) return; if (tg && tg.openLink) tg.openLink(u); else window.open(u, '_blank'); }
+var ICON = { case: '📦', capsule: '💊', sticker: '🏷️', knife: '🔪', gloves: '🧤', weapon: '🔫', agent: '🕴️', patch: '🪡', other: '🎲', key: '🔑', graffiti: '🎨', music_kit: '🎵', pin: '📌' };
+var SRC = { steam: 'Steam', skinport: 'Skinport', csfloat: 'CSFloat', nbu: 'Курсы НБУ', collector: 'Сборщик GitHub' };
+var PRI = { high: 'высокий', medium: 'средний', low: 'низкий' };
+function pic(img, emoji, big) {
+  if (!img) return '<div class="ic">' + (emoji || '🎲') + '</div>';
+  return '<div class="ic pic"><img src="' + esc(img) + '" loading="lazy" alt="" onerror="this.parentNode.classList.remove(\'pic\');this.parentNode.textContent=\'' + (emoji || '🎲') + '\'"></div>';
+}
+var ACT_ORDER = { buy: 0, sell: 1, avoid: 2, hold: 3, nodata: 4 };
+var ACT_LABEL = { buy: '🟢 Купить', sell: '💜 Продать', avoid: '🔴 Дорого', hold: '⏸ Ждать', nodata: '⏳ Мало данных' };
+var ACT_ICON = { buy: '🟢', sell: '💜', avoid: '🔴', hold: '⏸️', nodata: '⏳' };
+function actPill(a) { return a ? '<span class="act a-' + a.action + '">' + esc(a.title) + '</span>' : ''; }
+function verdict(a) {
+  if (!a) return '';
+  return '<div class="verdict v-' + a.action + '"><div class="vi">' + ACT_ICON[a.action] + '</div><div><div class="vt">' + esc(a.title) + '</div><div class="vr">' + esc(a.reason) + '</div></div></div>';
+}
+var LIQ = { high: 'высокая', medium: 'средняя', low: 'низкая', unknown: 'нет данных' };
+
+function api(path, opt) {
+  opt = opt || {};
+  return fetch('/app/api/' + path, {
+    method: opt.method || 'GET',
+    headers: { 'X-Init-Data': INIT, 'Content-Type': 'application/json' },
+    body: opt.body ? JSON.stringify(opt.body) : undefined
+  }).then(function (r) {
+    return r.json().catch(function () { return { ok: false, error: 'HTTP ' + r.status }; }).then(function (j) {
+      if (r.status === 403) throw new Error('Нет доступа. Открой приложение кнопкой в своём боте.');
+      if (!j.ok) throw new Error(j.error || ('HTTP ' + r.status));
+      if (j.cur && j.cur.per > 0) CUR = j.cur;
+      if (j.fx && j.fx.UAH) FX = j.fx;
+      if (j.admin) state.isAdmin = true;
+      if (j.rallyOk !== undefined) state.rallyOk = !!j.rallyOk;
+      if (j.channelUrl !== undefined) state.channelUrl = j.channelUrl || '';
+      if (j.botUser) state.botUser = j.botUser;
+      if (j.steamLinked !== undefined) state.steamLinked = !!j.steamLinked;
+      if (j.steamBalance !== undefined) { state.bal = j.steamBalance; state.byBalance = !!j.byBalance; renderBal(); }
+      // Записали продажу или покупку — баланс Steam мог измениться: обновим шапку.
+      if (opt.method === 'POST' && /^(inventory|sales)/.test(path)) refreshBal();
+      return j;
+    });
+  });
+}
+function loading(n) { var s = ''; for (var i = 0; i < (n || 4); i++) s += '<div class="skel"></div>'; view.innerHTML = s; }
+function fail(e) { view.innerHTML = '<div class="empty"><div class="e">⚠️</div>' + esc(errText(e)) + '<br><br><button class="btn sec2" id="retry">Повторить</button></div>'; $('#retry').onclick = function () { go(state.tab); }; }
+
+// ---------- Шторка ----------
+var sheetStack = 0;
+function sheet(html) {
+  $('#sc').innerHTML = html; $('#sheet').scrollTop = 0;
+  if (THEME === 'gold') pairButtons($('#sc'));
+  $('#sheet').classList.add('on'); $('#sbg').classList.add('on'); sheetStack = 1;
+  if (tg && tg.BackButton) tg.BackButton.show();
+}
+// «Золото»: соседние второстепенные кнопки — плитками по две в ряд; одиночная — на всю ширину.
+function pairButtons(root) {
+  var kids = Array.prototype.slice.call(root.children), run = [];
+  var flush = function () {
+    if (run.length) { var g = document.createElement('div'); g.className = 'gpair' + (run.length === 1 ? ' one' : ''); run[0].parentNode.insertBefore(g, run[0]); run.forEach(function (b) { g.appendChild(b); }); }
+    run = [];
+  };
+  kids.forEach(function (el) { if (el.tagName === 'BUTTON' && el.classList.contains('sec2')) run.push(el); else flush(); });
+  flush();
+}
+function closeSheet() {
+  $('#sheet').classList.remove('on'); $('#sbg').classList.remove('on'); sheetStack = 0;
+  if (tg && tg.BackButton) tg.BackButton.hide();
+  var f = window._onSheetClose; window._onSheetClose = null; if (f) f();
+}
+$('#sbg').onclick = closeSheet;
+if (tg && tg.BackButton) tg.BackButton.onClick(closeSheet);
+
+// ---------- Навигация ----------
+var TITLES = { cheap: 'Дёшево в Steam', collections: 'Коллекции', rally: 'Разгон баланса', home: 'Ценолов', deals: 'Идеи', market: 'Цены', inv: 'Мои скины', trades: 'Мои скины', more: 'Ещё' };
+Array.prototype.forEach.call(document.querySelectorAll('.tab'), function (b) {
+  b.onclick = function () { haptic(); go(b.getAttribute('data-t')); };
+});
+/** Меню «⋯» в шапке раздела: второстепенные действия, чтобы не загромождать экран. items: [[иконка+текст, функция], ...] */
+function setMenu(items) {
+  var b = $('#menu'); if (!b) return;
+  items = (items || []).filter(Boolean);
+  b.style.display = items.length ? '' : 'none';
+  b.onclick = function () {
+    haptic();
+    sheet('<div class="list-s">' + items.map(function (x, i) { return '<div class="row" data-mi="' + i + '"><div class="m"><div class="n">' + x[0] + '</div></div><div class="mut">›</div></div>'; }).join('') + '</div>');
+    Array.prototype.forEach.call(document.querySelectorAll('[data-mi]'), function (el) { el.onclick = function () { haptic(); closeSheet(); items[+el.getAttribute('data-mi')][1](); }; });
+  };
+}
+function go(t) {
+  setMenu(null);
+  state.tab = t; closeSheet();
+  document.documentElement.classList.toggle('at-home', t === 'home'); // парящие скины — только на главной
+  var bt = t === 'rally' || t === 'collections' || t === 'cheap' ? 'deals' : t === 'trades' ? 'inv' : t; // «Разгон» — часть «Идей»; покупки и продажи — часть «Моих скинов»
+  Array.prototype.forEach.call(document.querySelectorAll('.tab'), function (b) { b.classList.toggle('on', b.getAttribute('data-t') === bt); });
+  // Бегущие строки — только на главной, чтобы не мешали в остальных разделах.
+  // Бегущая строка идей — только на главной; строка «Топ поддержки» переехала в «Ещё».
+  ['#ticker', '#ticker2'].forEach(function (id) { var el = $(id); if (el) el.style.display = t === 'home' && id === '#ticker' ? '' : 'none'; });
+  $('#title').textContent = TITLES[t];
+  window.scrollTo(0, 0);
+  view.classList.remove('enter'); view._fresh = true;
+  ({ home: home, deals: deals, market: market, inv: inventory, trades: trades, more: more, rally: rally, collections: collections, cheap: cheap })[t]();
+}
+
+// Набегание сумм [data-cnt] и ползунок под выбранным пунктом переключателя — после каждой отрисовки раздела.
+var RM = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+function countUp(root) {
+  if (RM) return;
+  Array.prototype.forEach.call(root.querySelectorAll('[data-cnt]'), function (el) {
+    var end = +el.getAttribute('data-cnt'); el.removeAttribute('data-cnt'); if (!(end > 0)) return;
+    var t0 = 0, step = function (t) { if (!t0) t0 = t; var p = Math.min(1, (t - t0) / 600); el.textContent = uahShort(Math.round(end * (1 - Math.pow(1 - p, 3)))); if (p < 1) requestAnimationFrame(step); };
+    requestAnimationFrame(step);
+  });
+}
+var segPos = {};
+function inkSegs(root) {
+  Array.prototype.forEach.call(root.querySelectorAll('.seg:not(.scroll)'), function (sg) {
+    var on = sg.querySelector('button.on'); if (!on || sg.querySelector('.seg-ink')) return;
+    var ink = document.createElement('i'); ink.className = 'seg-ink'; sg.insertBefore(ink, sg.firstChild);
+    var key = sg.id || 'seg', to = { x: on.offsetLeft, w: on.offsetWidth }, from = segPos[key];
+    var put = function (p) { ink.style.width = p.w + 'px'; ink.style.transform = 'translateX(' + p.x + 'px)'; };
+    // Прошлое положение → новое: ползунок переезжает, даже если раздел перерисован заново.
+    if (from && !RM && (from.x !== to.x || from.w !== to.w)) { ink.style.transition = 'none'; put(from); void ink.offsetWidth; ink.style.transition = ''; }
+    requestAnimationFrame(function () { put(to); });
+    segPos[key] = to;
+    Array.prototype.forEach.call(sg.querySelectorAll('button'), function (b) { b.addEventListener('click', function () { segPos[key] = { x: b.offsetLeft, w: b.offsetWidth }; }); });
+  });
+}
+new MutationObserver(function () { inkSegs(view); countUp(view); }).observe(view, { childList: true, subtree: true });
+new MutationObserver(function () { var sc = $('#sc'); if (sc) inkSegs(sc); }).observe(document.body, { childList: true, subtree: true });
+// Плавное появление содержимого раздела после загрузки (не на скелетонах).
+new MutationObserver(function () {
+  if (!view._fresh || view.querySelector('.skel')) return;
+  view._fresh = false;
+  view.classList.remove('enter'); void view.offsetWidth; view.classList.add('enter');
+}).observe(view, { childList: true });
+// ---------- Состояние: зелёный — всё работает; жёлтый — работает, но Steam/Skinport временно ограничены; красный — бот стоит ----------
+function health(s) {
+  var by = {}; s.sources.forEach(function (x) { by[x.source] = x; });
+  var col = by.collector, now = Date.now() / 1000;
+  var collectorOk = col && col.lastOk && now - col.lastOk < 45 * 60;
+  if (!s.cronAlive || !collectorOk) return { cls: 'bad', icon: '🔴', title: 'Цены не обновляются', note: !s.cronAlive ? 'Планировщик бота не запускался больше 5 минут.' : 'Сборщик цен давно не присылал данные. Владелец бота получит уведомление.' };
+  // Ограничения Steam — обычное дело (бот берёт средние цены продаж), поэтому их не показываем.
+  var sp = by.skinport;
+  if (sp && sp.status !== 'ok') return { cls: 'warn', icon: '🟡', title: 'Работает, но Skinport отвечает с ошибками', note: 'Остальные площадки обновляются.' };
+  return { cls: 'ok', icon: '🟢', title: 'Всё работает', note: '' };
+}
+// ---------- Бегущая строка: состояние бота, идеи, твои предметы. Нажатие — подробности. ----------
+function tickerItems(s) {
+  var deals = ((s.recs || {}).deals || []);
+  state.tickerDeals = deals;
+  if (!deals.length) return '<span class="tkc info">🔎 Горячих предложений сейчас нет — бот проверяет рынок каждые 10 минут</span>';
+  return deals.map(function (r, i) {
+    var em = ICON[guessCat(r.name)] || '🔥';
+    var ic = r.img ? '<img src="' + esc(r.img) + '" alt="" loading="lazy" onerror="this.parentNode.textContent=\'' + em + '\'">' : em;
+    return '<span class="tkc" data-tk="' + i + '" title="' + esc(r.name) + ': купи на ' + esc(r.buyName) + ' за ' + uahShort(r.payKop) + '"><span class="ti">' + ic + '</span><span class="tn">' + esc(r.name) + '</span><span class="mut" style="font-size:12px">' + esc(r.buyName) + '</span><span class="tp">+' + uahShort(r.profitKop) + '</span></span>';
+  }).join('');
+}
+function renderTicker(s) {
+  state.health = health(s); state.tickerData = s; if (s.recs && s.recs.fetchedAt) state.cache.recsAt = s.recs.fetchedAt;
+  var items = tickerItems(s), el = $('#ticker');
+  el.innerHTML = '<div class="tk-in">' + items + items + '</div>';
+  renderDonors(s);
+  // Скорость постоянная, независимо от длины: ~45 px/с.
+  var w = el.firstChild.scrollWidth / 2; el.firstChild.style.setProperty('--tk-dur', Math.max(15, Math.round(w / 45)) + 's');
+}
+// Вторая строка: топ поддержки звёздами. Нажатие — «Поддержать проект».
+function renderDonors(s) {
+  var el = $('#ticker2'), ds = s.donors || [];
+  var items = ds.length ? '<span>💛 Топ поддержки:</span>' + ds.map(function (x, i) { return '<span>' + (['🥇', '🥈', '🥉'][i] || (i + 1) + '.') + ' <b class="gold">' + esc(x.name) + '</b> <b>' + x.stars + ' ⭐</b></span>'; }).join('')
+    : '<span>💛 Топ поддержки пока пуст — стань первым: Ещё → «Поддержать проект»</span>';
+  el.innerHTML = '<div class="tk-in">' + items + items + '</div>';
+  var w = el.firstChild.scrollWidth / 2; el.firstChild.style.setProperty('--tk-dur', Math.max(20, Math.round(w / 35)) + 's');
+}
+$('#ticker2').onclick = function () { haptic(); donateSheet(); };
+function refreshTicker() { api('ticker').then(renderTicker).catch(function () {}); }
+setInterval(function () { if (!document.hidden && state.tickerData) refreshTicker(); }, 180000);
+// Нажатие на предложение — подробности сделки; на пустое место — все идеи.
+$('#ticker').onclick = function (e) {
+  var t = e.target.closest ? e.target.closest('[data-tk]') : null;
+  var r = t && state.tickerDeals ? state.tickerDeals[+t.getAttribute('data-tk')] : null;
+  haptic();
+  if (r) recSheet(r); else go('deals');
+};
+

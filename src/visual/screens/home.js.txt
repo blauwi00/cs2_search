@@ -1,0 +1,303 @@
+// ---------- Главная ----------
+// ---------- «Настрой бота»: что нужно для стабильной работы (скрывается, когда всё готово или по кнопке) ----------
+// Иконка сайта; не загрузилась — первая буква названия на цветном кружке.
+function siteIc(x) {
+  return '<div class="ic site"><b>' + esc(x.name.charAt(0)) + '</b>' + (x.icon ? '<img src="' + esc(x.icon) + '" alt="" loading="lazy" onerror="this.parentNode.classList.add(\'noimg\');this.remove()">' : '') + '</div>';
+}
+function rateHtml(x) {
+  if (x.key === 'steam') return '<div class="sr off">официальный</div>';
+  if (x.rating == null) return '<div class="sr off">нет оценки</div>';
+  return '<div class="sr ' + (x.rating >= 4.5 ? 'hi' : x.rating >= 3.5 ? 'mid' : 'lo') + '">' + (x.rating < 3.5 ? '⚠️ ' : '') + '★ ' + x.rating.toFixed(1) + '</div>';
+}
+// Баланс Steam — в шапке на каждой вкладке. Вписывается вручную (бот не входит в аккаунт Steam),
+// дальше бот сам учитывает продажи и покупки в Steam, которые ты отмечаешь.
+function balText(b) {
+  if (!b) return '💳 <span class="lb">Steam: </span>вписать';
+  return '💳 <span class="lb">Steam </span><span class="bn">' + (b.mismatch ? '<span class="w">⚠️ ' + uahShort(b.kop) + '</span>' : uahShort(b.kop)) + '</span>' + (b.stale && !b.mismatch ? ' <span class="w">•</span>' : '');
+}
+function renderBal() {
+  var el = $('#balbtn'); if (!el || !INIT) return;
+  // Новичку без Steam и без баланса кнопка «Steam: вписать» непонятна — показываем, когда она нужна (вписать можно в «Ещё»).
+  if (!state.bal && !state.steamLinked) { el.style.display = 'none'; return; }
+  el.style.display = '';
+  var key = state.bal ? state.bal.kop : null, changed = el._k !== undefined && el._k !== key; el._k = key;
+  el.innerHTML = balText(state.bal);
+  if (changed && el.querySelector('.bn')) el.querySelector('.bn').classList.add('chg');
+  el.classList.toggle('warn', !!(state.bal && (state.bal.mismatch || state.bal.stale)));
+  el.onclick = function () { haptic(); balanceSheet(); };
+}
+var balT = 0;
+function refreshBal() { clearTimeout(balT); balT = setTimeout(function () { api('steam-balance').catch(function () {}); }, 400); }
+function balanceSheet() {
+  var b = state.bal;
+  var h = '<h2>💳 Баланс Steam</h2><div class="sub">Сколько сейчас в кошельке Steam (' + esc(CUR.code) + ') — бот не видит его сам.</div>';
+  if (b && b.mismatch) h += '<div class="card" style="color:var(--amber);font-size:14px">⚠️ Расходится со Steam: по записанным покупкам потрачено больше, чем было. Впиши баланс заново.</div>';
+  else if (b && b.stale) h += '<div class="card" style="color:var(--amber);font-size:14px">Баланс не обновлялся больше двух недель — проверь, совпадает ли со Steam.</div>';
+  if (b) h += '<div class="card" style="font-size:14px">' + kv('Сейчас', uah(b.kop)) + kv('Вписан', ago(b.at)) + kv('С тех пор учтено', 'продаж в Steam: ' + b.sales + ' · покупок в Steam: ' + b.buys) + '</div>';
+  h += '<label class="f"><span>' + (b ? 'Новый баланс' : 'Баланс') + ', ' + CUR.sign + '</span><input id="sbv" inputmode="decimal" placeholder="например 1 250,40"></label>';
+  h += '<button class="btn" id="sbok">Сохранить</button>';
+  h += '<div class="card" style="padding:4px 14px"><div class="kv" style="align-items:center"><span>Подбирать идеи под баланс Steam<div class="mut" style="font-size:12px">' +
+    (b ? 'Только идеи, на покупку которых хватает баланса. Покупки в Steam — первыми.' : 'Сначала впиши баланс') +
+    '</div></span><label class="sw"><input type="checkbox" id="sbby"' + (state.byBalance ? ' checked' : '') + (b ? '' : ' disabled') + '><b></b></label></div></div>';
+  if (b) h += '<button class="btn link-danger" id="sbdel">Убрать баланс</button>';
+  sheet(h);
+  var post = function (body, msg) {
+    return api('steam-balance', { method: 'POST', body: body }).then(function () { haptic('ok'); if (msg) toast(msg); state.cache = {}; if (state.tab === 'home' || state.tab === 'deals') go(state.tab); });
+  };
+  $('#sbok').onclick = function () {
+    var k = toKop($('#sbv').value);
+    if (k == null || isNaN(k) || k < 0) return toast('Впиши сумму, например 1 250,40');
+    post({ kop: k }, 'Баланс сохранён').then(function () { closeSheet(); }).catch(function (e) { toast(e.message); });
+  };
+  $('#sbby').onchange = function () { var on = $('#sbby').checked; post({ byBalance: on }, on ? 'Идеи — под баланс Steam' : 'Идеи — как раньше').catch(function (e) { $('#sbby').checked = !on; toast(e.message); }); };
+  if ($('#sbdel')) $('#sbdel').onclick = function () { post({ kop: null }, 'Баланс убран').then(function () { closeSheet(); }).catch(function (e) { toast(e.message); }); };
+}
+function setupCard(su) {
+  if (!su) return '';
+  var steamOk = su.steam === 'ok';
+  if (su.currencyOk && su.notify && su.watched > 0 && steamOk) return '';
+  var row = function (ok, icon, title, note, btn) {
+    return '<div class="kv" style="align-items:center;gap:10px"><span>' + (ok ? '✅' : icon) + ' <b>' + title + '</b>' + (note ? '<div class="mut" style="font-size:12px;font-weight:400">' + note + '</div>' : '') + '</span>' + (btn || '') + '</div>';
+  };
+  var b = function (id, t) { return '<button class="btn sec2" id="' + id + '" style="width:auto;margin:0;padding:7px 12px;font-size:13px">' + t + '</button>'; };
+  var done = [su.currencyOk, su.notify, su.watched > 0, steamOk].filter(Boolean).length;
+  // Свёрнуто: одна строка «Настроить бота (N из 4)», по нажатию — пункты (идеи на главной остаются наверху).
+  var h = '<details class="card su" style="padding:10px 14px"><summary style="font-weight:700;margin:4px 0;cursor:pointer;list-style:none;display:flex;justify-content:space-between"><span>⚙️ Настроить бота (' + done + ' из 4)</span><span class="mut">›</span></summary>';
+  h += row(su.currencyOk, '💱', 'Валюта: ' + esc(CUR.code + ' ' + CUR.sign), su.currencyOk ? '' : 'Поставлена по языку Telegram. Верно?', su.currencyOk ? '' : b('su-cok', 'Да') + ' ' + b('su-cch', 'Сменить'));
+  h += row(su.notify, '🔔', 'Уведомления', su.notify ? 'Не блокируй бота — иначе Telegram не даст ему писать' : 'Выключены (возможно, бот был заблокирован)', su.notify ? '' : b('su-non', 'Включить'));
+  h += row(su.watched > 0, '📋', 'Предметы в списке', su.watched > 0 ? '' : 'Добавь до 20 предметов — по ним придут уведомления', su.watched > 0 ? '' : b('su-add', 'Добавить'));
+  h += row(steamOk, '🎮', 'Steam (по желанию)', su.steam === 'private' ? 'Инвентарь закрыт — открой его в настройках приватности Steam' : steamOk ? '' : 'Только чтобы бот сам увидел инвентарь. Пароль не нужен', steamOk ? '' : b('su-st', su.steam === 'private' ? 'Как?' : 'Подключить'));
+  h += '<div style="display:flex;justify-content:space-between;margin:8px 0 4px;font-size:13px"><a id="su-priv">🛡 Что знает бот</a><a id="su-hide" class="mut">Скрыть</a></div></details>';
+  return h;
+}
+function bindSetup() {
+  var on = function (id, f) { var el = $('#' + id); if (el) el.onclick = f; };
+  var post = function (what) { return api('setup', { method: 'POST', body: { what: what } }); };
+  on('su-cok', function () { post('currency').then(function () { haptic('ok'); home(); }); });
+  on('su-cch', function () { settings(); });
+  on('su-non', function () { post('notify').then(function () { haptic('ok'); toast('Уведомления включены'); home(); }); });
+  on('su-add', function () { go('market'); });
+  on('su-st', function () { go('inv'); });
+  on('su-priv', privacy);
+  on('su-hide', function () { post('hide').then(function () { home(); }); });
+}
+function privacy() {
+  sheet('<div class="skel"></div><div class="skel"></div>');
+  api('privacy').then(function (r) {
+    var h = '<h2>🛡 Что нужно боту и что он знает</h2><div class="sub">Коротко и честно.</div>';
+    h += '<div class="sec">Чтобы всё работало</div><div class="card">' + r.need.map(function (x) { return '<div class="kv" style="display:block"><b>' + x[0] + ' ' + esc(x[1]) + '</b><div class="mut" style="font-size:13px;margin-top:2px">' + esc(x[2]) + '</div></div>'; }).join('') + '</div>';
+    h += '<div class="sec">Бот знает</div><div class="card">' + r.knows.map(function (x) { return '<div class="kv"><span>• ' + esc(x) + '</span></div>'; }).join('') + '</div>';
+    h += '<div class="sec">Бот никогда не получает</div><div class="card">' + r.never.map(function (x) { return '<div class="kv"><span>🚫 ' + esc(x) + '</span></div>'; }).join('') + '</div>';
+    h += '<div class="note">Вход через Steam идёт на официальной странице steamcommunity.com — бот видит только ответ Steam «это аккаунт №…». Отключить Steam можно в любой момент: Инвентарь → «Отключить Steam».</div>';
+    $('#sc').innerHTML = h;
+  }).catch(function (e) { $('#sc').innerHTML = '<div class="empty">⚠️ ' + esc(errText(e)) + '</div>'; });
+}
+// Площадки и их рейтинг (раньше были на главной) — теперь в «Ещё».
+function sitesSheet() {
+  var show = function (sites) {
+    var h = '<h2>🛒 Площадки</h2><div class="sub">Где покупать и продавать. ★ — оценка на Trustpilot из 5 (отзывы людей, не гарантия); ⚠️ ниже 3.5 — много жалоб.</div><div class="sgrid">' + sites.map(function (x) {
+      return '<div class="stile" data-site="' + esc(x.key) + '"><div class="sq"><b>' + esc(x.name.charAt(0)) + '</b>' + (x.icon ? '<img src="' + esc(x.icon) + '" alt="" loading="lazy" onerror="this.parentNode.classList.add(\'noimg\');this.remove()">' : '') + (x.ref ? '<i title="партнёрская ссылка">🤝</i>' : '') + '</div><div class="sn">' + esc(x.name) + '</div>' + rateHtml(x) + '</div>';
+    }).join('') + '</div>';
+    if (sites.some(function (x) { return x.ref; })) h += '<div class="note">🤝 — партнёрская ссылка: сайт может платить автору бота процент со своей комиссии. Для тебя цена не меняется.</div>';
+    sheet(h);
+    Array.prototype.forEach.call(document.querySelectorAll('[data-site]'), function (el) {
+      el.onclick = function () { haptic(); var x = sites.filter(function (y) { return y.key === el.getAttribute('data-site'); })[0]; if (x) openLink(x.url); };
+    });
+  };
+  if (state.sites && state.sites.length) show(state.sites); else api('summary').then(function (s) { state.sites = s.sites || []; show(state.sites); }).catch(function (e) { toast(e.message); });
+}
+function home() {
+  loading(5);
+  api('summary').then(function (s) {
+    renderTicker(s);
+    var h = heroCard(s);
+    state.sites = s.sites || [];
+    // Цены давно не обновлялись — спокойная плашка под сводкой, а не тревога над главной цифрой.
+    if ((state.health || {}).cls === 'bad') h += '<div class="plq">⚠️ Цены давно не обновлялись — владелец бота уже получил уведомление.</div>';
+    // Лучшие идеи сразу на главной (не больше 3), остальное — во вкладке «Идеи».
+    var top = ((s.recs || {}).deals || []).slice().sort(function (a, b) { return b.profitKop - a.profitKop; }).slice(0, 3);
+    if (top.length) {
+      h += '<div class="sec sec-a">Лучшие идеи сейчас<a id="h-all">Все ›</a></div>';
+      h += top.map(function (r, i) {
+        return '<div class="row" data-hr="' + i + '">' + pic(r.img, '💸') + '<div class="m"><div class="n">' + esc(r.name) + '</div><div class="d">' + esc(r.buyName) + ' ' + uahShort(r.payKop) + ' → ' + esc(r.sellName) + '</div></div><div class="r"><div class="big pos">+' + uahShort(r.profitKop) + '</div></div></div>';
+      }).join('');
+    }
+    h += setupCard(s.setup);
+    h += '<div class="note">Бот не связан с площадками и ничего не покупает сам. Сделки — на свой риск: <a id="h-terms">условия</a>. Площадки и их рейтинг — в «Ещё».</div>';
+    view.innerHTML = h;
+    bindSetup();
+    bindHero(s);
+    $('#h-terms').onclick = termsSheet;
+    if ($('#h-all')) $('#h-all').onclick = function () { haptic(); go('deals'); };
+    Array.prototype.forEach.call(document.querySelectorAll('[data-hr]'), function (el) { el.onclick = function () { haptic(); recSheet(top[+el.getAttribute('data-hr')]); }; });
+  }).catch(fail);
+}
+// «Золото»: сводка в две колонки, лучшая сделка (золотая рамка с бликом, искры), быстрые плитки. Только реальные данные.
+var GI = {
+  up: '<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#8fd16a" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg>',
+  find: '<svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m20 20-4.8-4.8"/></svg>',
+  watch: '<svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round"><path d="M5 20V12M10 20V8M15 20v-6M20 20V4"/></svg>',
+  inv: '<svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 7v10l8 4 8-4V7z"/><path d="m4 7 8 4 8-4M12 11v10"/></svg>'
+};
+function goldHome(s) {
+  var r = s.recs || {}, deals = r.deals || [], n = r.total || 0;
+  var best = deals.reduce(function (a, x) { return !a || x.profitKop > a.profitKop ? x : a; }, null);
+  var h = '<div class="gsum" id="hero"><div><div class="l">' + GI.up.replace('30', '16').replace('30', '16') + ' Выгодных сделок сейчас</div><div class="n"><span data-count="' + n + '">' + n + '</span>' + GI.up + '</div></div>' +
+    '<div><div class="l">Лучшая сделка</div><div class="p">' + (best ? '+<span data-count="' + Math.round(best.roiBp / 100) + '">' + Math.round(best.roiBp / 100) + '</span>%' : '—') + '</div></div></div>';
+  if (best) {
+    var sp = [[8, 30], [46, 6], [88, 18], [94, 70], [60, 92], [20, 84]].map(function (p, i) { return '<s style="left:' + p[0] + '%;top:' + p[1] + '%;animation-delay:' + (i * 0.45) + 's"></s>'; }).join('');
+    h += '<div class="gbest" id="gbest">' + sp + '<div class="in"><span class="cr">👑 Лучшая сделка</span><div class="bd"><div class="im">' + (best.img ? '<img src="' + esc(best.img) + '" alt="">' : '') +
+      '<div class="nm">' + esc(splitName(best.name).base) + '</div></div><div>' +
+      kv('Купи на ' + esc(best.buyName), uahShort(best.payKop)) + kv('Продай на ' + esc(best.sellName), uahShort(best.sellKop)) + kv('Получишь', uahShort(best.getKop)) + '</div></div>' +
+      '<div class="ft"><span class="pf">Прибыль: +' + uahShort(best.profitKop) + ' (' + pct(best.roiBp) + ')</span><span class="go">→</span></div></div></div>';
+  }
+  h += '<div class="gtiles"><button id="gt-f">' + GI.find + 'Найти<br>скин</button><button id="gt-w">' + GI.watch + 'Следить<br>за ценой</button><button id="gt-i">' + GI.inv + 'Мой<br>инвентарь</button></div>';
+  state.goldBest = best;
+  fxDecor(deals.map(function (x) { return x.img; }));
+  // Фон — и из своего инвентаря (кейсы, наклейки, скины): подтягиваем тихо, один раз за запуск.
+  if (!state.fxInv) { state.fxInv = true; setTimeout(function () { api('steam').then(function (st) { if (st && st.items) fxDecor(st.items.map(function (x) { return x.img; })); }).catch(function () {}); }, 1200); }
+  return h;
+}
+// Фон «Золото»: скины парят по краям, сдвигаются от наклона телефона (параллакс), снизу поднимается золотая пыль.
+function fxDecor(imgs) {
+  var fx = $('#fx'); if (!fx || THEME !== 'gold') return;
+  var a1 = (imgs || []).filter(Boolean), a2 = (state.fxImgs || []).filter(Boolean), mix = [];
+  for (var j = 0; j < Math.max(a1.length, a2.length); j++) { if (a2[j]) mix.push(a2[j]); if (a1[j]) mix.push(a1[j]); }
+  var list = mix.filter(function (x, i, a) { return a.indexOf(x) === i; }).slice(0, 7);
+  state.fxImgs = list;
+  if (fx._n === list.length && fx.childNodes.length) return;
+  fx._n = list.length;
+  var slots = [[-7, 9, 120, .9], [74, 6, 112, .6], [-9, 38, 104, .7], [80, 34, 118, 1], [-5, 64, 110, .8], [77, 62, 100, .5], [28, 84, 92, .4]];
+  var h = list.map(function (src, i) { var p = slots[i]; return '<div class="fl" data-k="' + p[3] + '" style="left:' + p[0] + '%;top:' + p[1] + '%;width:' + p[2] + 'px;--d:' + (7 + i * 1.3) + 's;--r0:' + (-12 + i * 3) + 'deg;--r1:' + (8 - i * 2) + 'deg"><img src="' + esc(src) + '" alt=""></div>'; }).join('');
+  for (var i = 0; i < 10; i++) h += '<i style="left:' + ((i * 37) % 100) + '%;--d:' + (9 + (i * 7) % 9) + 's;--dl:' + (-(i * 1.7) % 12) + 's;--dx:' + (((i % 5) - 2) * 18) + 'px"></i>';
+  fx.innerHTML = h;
+  initTilt();
+
+}
+// Гироскоп: наклон телефона двигает фон (#bgx) и парящие скины (#fx .fl, каждый на своей «глубине»).
+// Telegram 8.0+: DeviceOrientation без запроса разрешения; иначе — событие браузера; на компьютере — от мыши.
+function initTilt() {
+  if (window._tilt || THEME !== 'gold') return; window._tilt = true;
+  // Без дрожи: «ноль» — то, как человек держит телефон (медленно подстраивается), мёртвая зона для шума датчика,
+  // сильное сглаживание и сдвиг на целые пиксели (тонкие линии фона не мерцают). CSS-переходов нет — только этот кадр.
+  var bg = $('#bgx'), gx = 0, gy = 0, tx = 0, ty = 0, raf = 0, bx = null, by = null, lastBg = '';
+  var clamp = function (v) { return Math.max(-1, Math.min(1, v)); };
+  var dz = function (v) { return Math.abs(v) < 0.06 ? 0 : v - (v > 0 ? 0.06 : -0.06); };
+  var draw = function () {
+    raf = 0; tx += (gx - tx) * 0.09; ty += (gy - ty) * 0.09;
+    var t = 'translate3d(' + Math.round(tx * -28) + 'px,' + Math.round(ty * -28) + 'px,0)';
+    if (bg && t !== lastBg) { bg.style.transform = t; lastBg = t; }
+    Array.prototype.forEach.call(document.querySelectorAll('#fx .fl'), function (el) { var k = +el.getAttribute('data-k') * 32; el.style.transform = 'translate3d(' + Math.round(tx * k) + 'px,' + Math.round(ty * k) + 'px,0)'; });
+    if (Math.abs(gx - tx) > 0.004 || Math.abs(gy - ty) > 0.004) raf = requestAnimationFrame(draw);
+  };
+  var feed = function (x, y, span) { // x, y — наклон в своих единицах; span — сколько считать «полным» наклоном
+    if (bx === null) { bx = x; by = y; }
+    bx += (x - bx) * 0.004; by += (y - by) * 0.004; // «ноль» медленно следует за привычным положением руки
+    gx = clamp(dz((x - bx) / span)); gy = clamp(dz((y - by) / span));
+    if (!raf) raf = requestAnimationFrame(draw);
+  };
+  var viaTg = false;
+  try {
+    if (tg && tg.DeviceOrientation && tg.isVersionAtLeast && tg.isVersionAtLeast('8.0')) {
+      viaTg = true; tg.DeviceOrientation.start({ refresh_rate: 50 });
+      tg.onEvent('deviceOrientationChanged', function () { feed(tg.DeviceOrientation.gamma || 0, tg.DeviceOrientation.beta || 0, 0.45); });
+    }
+  } catch (e) { viaTg = false; }
+  if (!viaTg) window.addEventListener('deviceorientation', function (e) { if (e.gamma != null) feed(e.gamma, e.beta, 26); });
+  window.addEventListener('pointermove', function (e) { if (e.pointerType === 'mouse') { gx = clamp(e.clientX / innerWidth * 2 - 1); gy = clamp(e.clientY / innerHeight * 2 - 1); if (!raf) raf = requestAnimationFrame(draw); } });
+}
+// Сводка сверху главной: сколько идей нашёл бот и лучшая из них. Только реальные данные из summary.
+function heroCard(s) {
+  if (THEME === 'gold') return goldHome(s);
+  var r = s.recs || {}, deals = r.deals || [], n = r.total || 0, hs = state.health || { cls: 'ok' };
+  var best = deals.reduce(function (a, x) { return !a || x.profitKop > a.profitKop ? x : a; }, null);
+  var live = r.fetchedAt ? 'рынок проверен ' + ago(r.fetchedAt) : 'рынок проверяется';
+  return '<div class="hero" id="hero"><svg class="hr" width="130" height="130" viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="56" fill="none" stroke="var(--accent)" stroke-opacity=".3"></circle><circle cx="60" cy="60" r="34" fill="none" stroke="var(--accent)" stroke-opacity=".2"></circle><g class="sweep" style="transform-origin:60px 60px"><path d="M60 60 L60 4 A56 56 0 0 1 108 32 Z" fill="var(--accent)" fill-opacity=".3"></path></g></svg>' +
+    '<div class="hl"><span class="dot ' + (hs.cls === 'bad' ? 'warn' : hs.cls === 'ok' ? '' : hs.cls) + '"></span>' + live + '</div>' +
+    '<div class="hn" data-count="' + n + '">' + n + '</div>' +
+    '<div class="hs">' + (n ? (n === 1 ? 'идея' : n < 5 ? 'идеи' : 'идей') + ' для покупки и продажи' : 'выгодных идей сейчас нет — бот продолжает искать') + '</div>' +
+    (best ? '<div class="hs mut" style="margin-top:6px">Лучшая: ' + esc(best.name) + ' — <b class="pos" style="white-space:nowrap">+' + uahShort(best.profitKop) + '</b></div>' : '') +
+    '</div>';
+}
+function bindHero(s) {
+  var el = $('#hero'); if (!el) return;
+  el.onclick = function () { haptic(); go('deals'); };
+  // Все числа сводки прокручиваются от нуля.
+  if (!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches)) Array.prototype.forEach.call(document.querySelectorAll('#view [data-count]'), function (num) {
+    var end = +num.getAttribute('data-count'); if (!(end > 1)) return;
+    var t0 = 0; num.textContent = '0';
+    var step = function (t) { if (!t0) t0 = t; var p = Math.min(1, (t - t0) / 900); num.textContent = Math.round(end * (1 - Math.pow(1 - p, 3))); if (p < 1) requestAnimationFrame(step); };
+    requestAnimationFrame(step);
+  });
+  var gb = $('#gbest'); if (gb && state.goldBest) gb.onclick = function () { haptic(); recSheet(state.goldBest); };
+  if ($('#gt-f')) $('#gt-f').onclick = function () { haptic(); go('market'); setTimeout(function () { if ($('#pq')) $('#pq').focus(); }, 350); };
+  if ($('#gt-w')) $('#gt-w').onclick = function () { haptic(); go('market'); };
+  if ($('#gt-i')) $('#gt-i').onclick = function () { haptic(); go('inv'); };
+}
+// «Золото» без смайликов: убираем их из текста, кнопкам и значкам — линейные иконки по смыслу.
+var EMO = /[\uD83C-\uDBFF][\uDC00-\uDFFF]|[☀-➿⭐⬆⬇⬛⬜⏩-⏺⌚⌛↩↪⤴⤵〰〽]️?|[️‍⃣]/g;
+var BI = {
+  cart: '<path d="M3 4h2l2.2 11h10.6L20 7H6.2"/><circle cx="9" cy="19.5" r="1.3"/><circle cx="17" cy="19.5" r="1.3"/>',
+  check: '<path d="M4 12.5l5 5L20 6.5"/>',
+  eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>',
+  chart: '<path d="M4 20V10M10 20V5M16 20v-7M21 20H3"/>',
+  out: '<path d="M14 4h6v6M20 4l-9 9M18 14v5H5V6h5"/>',
+  sold: '<path d="M12 3v18M17 7.5c0-1.9-2.2-3-5-3s-5 1.1-5 3 2 2.6 5 3.1 5 1.3 5 3.3-2.2 3.4-5 3.4-5-1.2-5-3.2"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  edit: '<path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/>',
+  bell: '<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20a2 2 0 0 0 4 0"/>',
+  share: '<path d="M12 15V3M7.5 7.5L12 3l4.5 4.5"/><path d="M5 12v7h14v-7"/>',
+  back: '<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>',
+  trash: '<path d="M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>',
+  box: '<path d="M12 3 4 7v10l8 4 8-4V7z"/><path d="m4 7 8 4 8-4M12 11v10"/>'
+};
+var BI_RULES = [[/купить|купи /i, 'cart'], [/я купил|сохранить|деньги пришли|продано|принимаю|да$/i, 'check'], [/следить|отслеж/i, 'eye'], [/график/i, 'chart'], [/я продал|продал/i, 'sold'],
+  [/уведомить|напомн/i, 'bell'], [/поделиться|пригласить/i, 'share'], [/снял|вернуть|назад/i, 'back'], [/удалить|убрать|отключить/i, 'trash'], [/записать цену|изменить|вписать/i, 'edit'],
+  [/записать|добавить/i, 'plus'], [/steam market|skinport|market\.csgo|csfloat|открыть|на сайт|перейти/i, 'out'], [/настро/i, 'gear']];
+function svgI(k, cls) { return '<svg class="' + cls + '" viewBox="0 0 24 24" aria-hidden="true">' + BI[k] + '</svg>'; }
+function deEmoji(root) {
+  if (THEME !== 'gold' || !root) return;
+  var w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null, false), n, list = [];
+  var EMO1 = new RegExp(EMO.source);
+  while ((n = w.nextNode())) if (EMO1.test(n.nodeValue)) list.push(n);
+  list.forEach(function (t) { EMO.lastIndex = 0; t.nodeValue = t.nodeValue.replace(EMO, '').replace(/^\s+(?=\S)/, function (m) { return t.previousSibling ? ' ' : ''; }).replace(/\s{2,}/g, ' ').replace(/«\s+/g, '«').replace(/\s+»/g, '»'); });
+  EMO.lastIndex = 0;
+  Array.prototype.forEach.call(root.querySelectorAll('.btn:not([data-bi])'), function (b) {
+    b.setAttribute('data-bi', '1'); var tx = b.textContent.trim().toLowerCase();
+    if (/^[＋+−✓→←↑↓]/.test(tx)) return;
+    for (var i = 0; i < BI_RULES.length; i++) if (BI_RULES[i][0].test(tx)) { b.insertAdjacentHTML('afterbegin', svgI(BI_RULES[i][1], 'bi')); break; }
+  });
+  Array.prototype.forEach.call(root.querySelectorAll('.ic:not(.site)'), function (ic) { if (!ic.querySelector('img,svg') && !ic.textContent.trim()) ic.innerHTML = svgI('box', 'gi'); });
+}
+(function () {
+  if (!window.MutationObserver) return;
+  var busy = false, run = function () { if (busy) return; busy = true; try { ['#view', '#sc', '.top', '#toast'].forEach(function (q) { deEmoji($(q)); }); } finally { setTimeout(function () { busy = false; }, 0); } };
+  var mo = new MutationObserver(function () { if (!busy) requestAnimationFrame(run); });
+  ['#view', '#sc', '#toast'].forEach(function (q) { var el = $(q); if (el) mo.observe(el, { childList: true, subtree: true, characterData: true }); });
+  var bb = $('#balbtn'); if (bb) mo.observe(bb, { childList: true, subtree: true });
+})();
+document.addEventListener('visibilitychange', function () { document.documentElement.classList.toggle('paused', document.hidden); });
+// «Золото»: волна от пальца на кнопках и плитках.
+document.addEventListener('pointerdown', function (e) {
+  if (THEME !== 'gold') return;
+  var b = e.target && e.target.closest && e.target.closest('.btn, .gtiles button, .gbest .go'); if (!b) return;
+  var r = b.getBoundingClientRect(), sp = document.createElement('span');
+  sp.className = 'rip'; sp.style.left = (e.clientX - r.left) + 'px'; sp.style.top = (e.clientY - r.top) + 'px';
+  if (getComputedStyle(b).position === 'static') b.style.position = 'relative';
+  b.style.overflow = 'hidden'; b.appendChild(sp); setTimeout(function () { sp.remove(); }, 650);
+});
+// «Золото»: скин в окне можно повернуть пальцем (3D), отпустил — пружинит обратно.
+document.addEventListener('pointerdown', function (e) {
+  var im = e.target && e.target.closest && e.target.closest('.hero-img'); if (!im || THEME !== 'gold') return;
+  var x0 = e.clientX, y0 = e.clientY; im.style.animation = 'none'; im.style.transition = 'none'; haptic();
+  var mv = function (ev) { var dx = ev.clientX - x0, dy = ev.clientY - y0; im.style.transform = 'perspective(600px) rotateY(' + Math.max(-55, Math.min(55, dx * .5)) + 'deg) rotateX(' + Math.max(-30, Math.min(30, -dy * .4)) + 'deg) scale(1.08)'; };
+  var up = function () { document.removeEventListener('pointermove', mv); document.removeEventListener('pointerup', up); im.style.transition = 'transform .6s cubic-bezier(.3,1.6,.5,1)'; im.style.transform = ''; setTimeout(function () { im.style.animation = ''; im.style.transition = ''; }, 620); };
+  document.addEventListener('pointermove', mv); document.addEventListener('pointerup', up);
+});
+function stat(l, v, s) { return '<div class="stat"><div class="l">' + l + '</div><div class="v">' + v + '</div><div class="s">' + (s || '') + '</div></div>'; }
+function srcStatus(x) {
+  var m = { ok: '✅ ' + ago(x.lastOk), disabled: '⏸ выключен', rate_limited: '⏳ лимит', degraded: '⚠️ ошибки', down: '❌ недоступен' };
+  return m[x.status] || esc(x.status);
+}
+

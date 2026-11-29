@@ -1,0 +1,17 @@
+[
+  "shell/head.html",
+  "styles/base.css.txt",
+  "shell/layout.html",
+  "shared/runtime.js.txt",
+  "screens/home.js.txt",
+  "screens/deals.js.txt",
+  "screens/market.js.txt",
+  "screens/item.js.txt",
+  "screens/inventory.js.txt",
+  "screens/more.js.txt",
+  "screens/rally.js.txt",
+  "screens/owner.js.txt",
+  "screens/calculator.js.txt",
+  "screens/support.js.txt",
+  "shared/bootstrap.js.txt"
+]

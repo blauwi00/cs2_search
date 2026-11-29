@@ -36,6 +36,7 @@ export const JOBS: (JobDef & { minD1: number })[] = [
   { name: 'daily_report', intervalSec: 5 * 60, lockSec: 60, minD1: 3, firstDelaySec: 3 * 60 },
   { name: 'cleanup', intervalSec: 24 * 3600, lockSec: 120, minD1: 2, firstDelaySec: 3600 },
   { name: 'origin', intervalSec: 24 * 3600, lockSec: 60, minD1: 2, firstDelaySec: 600 },
+  { name: 'selfcheck', intervalSec: 3600, lockSec: 60, minD1: 8, firstDelaySec: 90 * 60 },
 ];
 
 /**
@@ -138,6 +139,7 @@ export async function runCycle(env: Env, opts: { now: number; force?: string[]; 
         case 'quality': await P.jobQuality(ctx); break;
         case 'daily_report': await P.jobDailyReport(ctx); break;
         case 'cleanup': await P.jobCleanup(ctx); break;
+        case 'selfcheck': await P.jobSelfCheck(ctx); break;
       }
       await releaseOk(d, def.name, token, def.intervalSec, now, def.intervalSec >= 300 ? jitterSec(20) : 0, cursor ?? null);
       result.ran.push(def.name);

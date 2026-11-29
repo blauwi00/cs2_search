@@ -26,6 +26,7 @@ import { outcomeAfter } from './quality.ts';
 import { warsawHour, warsawDate, utcDay } from '../utils/time.ts';
 import { steamListingUrl, type Fetcher } from '../utils/http.ts';
 import { deliverAt, enqueueStmt, enqueueEditsStmt, loadUserSettings, withDefaults, type Delivery } from './audience.ts';
+import { selfCheckIssues, selfCheckInput, dueIssues } from './selfcheck.ts';
 import { loadRefs, refsWarning, refsChannelKb } from './refs.ts';
 import { ANNOUNCEMENTS, buildCard, composeChannelPost, dueSlot, getMeta, setMetaStmt, botUsername, botButton, channelUrlOf, ALL_SLOTS, type Slot } from './channel.ts';
 import { ensureTodayIdeas, newsPost, newsRuLines, extraPost, EXTRA_BUTTON, type NewsItem } from './insights.ts';
@@ -636,6 +637,19 @@ export async function jobHealth(ctx: Ctx): Promise<void> {
         : `⚠️ <b>${name}</b> недоступен ${mins} мин.\nПоследняя ошибка: ${r.last_error ?? '—'}\nСравнения с этим источником временно не обновляются. Остальные источники продолжают работать.`,
       [], null, pending);
     if (sent) pending.push(ctx.db.prepare('UPDATE source_status SET alerted_at = ? WHERE source = ?').bind(ctx.now, r.source));
+  }
+  if (pending.length) await ctx.db.batch(pending);
+}
+
+/** Самопроверка (раз в час, отдельная задача): канал, ошибки, «Рынок за неделю», табло мейджора — одно сообщение владельцу, по каждой проблеме не чаще раза в сутки. */
+export async function jobSelfCheck(ctx: Ctx): Promise<void> {
+  const pending: D1PreparedStatement[] = [];
+  let sentMap: Record<string, number> = {};
+  try { sentMap = JSON.parse((await getMeta(ctx.db, 'selfcheck_sent')) ?? '{}'); } catch { sentMap = {}; }
+  const due = dueIssues(selfCheckIssues(await selfCheckInput(ctx.db, ctx.now)), sentMap, ctx.now);
+  if (due.length && await sendAdmin(ctx, 'tech', 'selfcheck', ['🩺 <b>Самопроверка бота</b>', '', ...due.map((i) => i.text)].join('\n\n'), [], null, pending)) {
+    for (const i of due) sentMap[i.key] = ctx.now;
+    pending.push(setMetaStmt(ctx.db, 'selfcheck_sent', JSON.stringify(sentMap)));
   }
   if (pending.length) await ctx.db.batch(pending);
 }

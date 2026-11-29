@@ -233,8 +233,11 @@ try {
   // По 4 предмета за запуск: 2 из главных (сувенирные наборы, Gold, Holo) и 2 из остальных; очередь идёт по кругу.
   if (!HOME) {
     const TAG = 'Singapore 2026';
-    const names = [...images.keys()].filter((n) => n.includes(TAG)).sort();
-    const main = names.filter((n) => /Souvenir Package$|\((Gold|Holo)\)/.test(n)), rest = names.filter((n) => !main.includes(n));
+    // «Sticker Slab» (наклейка в брелке) на рынке почти не продают — не тратим на них запросы.
+    const names = [...images.keys()].filter((n) => n.includes(TAG) && !/^Sticker Slab/.test(n)).sort();
+    const packs = names.filter((n) => /Souvenir Package$/.test(n));
+    const main = [...packs, ...names.filter((n) => /^Sticker \| .*\((Gold|Holo)\)/.test(n))], rest = names.filter((n) => !main.includes(n));
+    console.log(`Мейджор: примеры ${[...packs.slice(0, 2), ...main.slice(packs.length, packs.length + 2), ...rest.slice(0, 2)].join(' ; ')}`);
     const slot = Math.floor(Date.now() / 600_000);
     const at = (arr, k) => (arr.length ? [...new Set([arr[(slot * k) % arr.length], arr[(slot * k + 1) % arr.length]])] : []);
     const pick = [...at(main, 2), ...at(rest, 2)];

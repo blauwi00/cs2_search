@@ -14,7 +14,7 @@ import { CHECK_AFTER, ensureTodayIdeas, ideasPost, weeklyPost, type CaseStat, ty
 import { formatUah, formatSignedUah, renderMoney } from '../utils/money.ts';
 import { loadRates, curFor } from '../currency/display.ts';
 import { rubricFor, pickCaseEV, caseEvPost, caseEvCard, trackedPost, storyPost, storyAt, storyQuote, TRACKED_MIN_USERS, type RubricKind, type CaseEV } from './rubrics.ts';
-import { composeMajor, type BaseMap } from './major.ts';
+import { composeMajor, type BaseMap, type PoMap } from './major.ts';
 import { hook, dealBlock, dealLines, moveLine, FOOT_DEALS, pct, plus, ruDate } from './postfmt.ts';
 
 export type Slot = 'ideas' | 'rubric' | 'trends' | 'cases' | 'weekly';
@@ -183,7 +183,7 @@ export async function composeChannelPost(d: D1Database, slot: Slot, now: number)
   if (slot === 'rubric') {
     // «Табло мейджора» — каждый день, пока идёт мейджор (и после финала — пока цены двигаются); нет данных — обычная рубрика.
     const obj = <T>(raw: string | null): T => { try { const v = JSON.parse(raw ?? '{}'); return v && typeof v === 'object' ? v : ({} as T); } catch { return {} as T; } };
-    const m = await composeMajor(d, fx, now, warsawDate(now), obj<BaseMap>(await getMeta(d, 'major_base')), obj<Record<string, number>>(await getMeta(d, 'major_last')));
+    const m = await composeMajor(d, fx, now, warsawDate(now), obj<BaseMap>(await getMeta(d, 'major_base')), obj<Record<string, number>>(await getMeta(d, 'major_last')), obj<PoMap>(await getMeta(d, 'major_po')));
     if (m) return { text: m.text, image: await itemImage(d, m.lead, fresh), card: null, meta: m.meta };
     return composeRubric(d, rubricFor(warsawWeekday(now)), fresh, fx, now);
   }

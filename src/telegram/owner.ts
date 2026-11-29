@@ -70,9 +70,13 @@ export async function postPreview(h: H, arg: string): Promise<void> {
     const r = await h.d.prepare(`SELECT COUNT(*) AS n, SUM(listings >= ?) AS ok, SUM(at >= ?) AS fresh, SUM(name LIKE '%Souvenir Package') AS packs, MAX(at) AS last FROM steam_live WHERE name LIKE ?`)
       .bind(MAJOR_MIN_LISTINGS, h.now - MAJOR_FRESH_SEC, `%${MAJOR_TAG}%`).first<{ n: number; ok: number | null; fresh: number | null; packs: number | null; last: number | null }>();
     const pass = Number(await getMeta(h.d, 'steam_live_pass_at')) || 0;
+    let po: Record<string, [number, number | null, number]> = {};
+    try { po = JSON.parse((await getMeta(h.d, 'major_po')) ?? '{}'); } catch { po = {}; }
+    const poN = Object.keys(po).length, poFresh = Object.values(po).filter((x) => h.now - x[2] <= MAJOR_FRESH_SEC).length;
     return say(h, [`🏆 <b>Табло мейджора: данные</b>`, `Предметов «${MAJOR_TAG}» в живых ценах: <b>${r?.n ?? 0}</b>`, `из них с ${MAJOR_MIN_LISTINGS}+ объявлениями: ${r?.ok ?? 0}, свежих: ${r?.fresh ?? 0}, сувенирных наборов: ${r?.packs ?? 0}`,
       `Последний полный обход Steam: ${pass ? new Date(pass * 1000).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : 'не было'}`,
-      (r?.n ?? 0) ? 'Пост: <code>/post rubric</code>' : 'Табло не соберётся: домашний сборщик ещё не прислал эти предметы.'].join('\n'));
+      `Точечных цен со сборщика GitHub: <b>${poN}</b> (свежих ${poFresh})`,
+      (r?.n ?? 0) || poFresh ? 'Пост: <code>/post rubric</code>' : 'Табло пока не соберётся: цен на предметы мейджора ещё нет.'].join('\n'));
   }
   const slot = ALL_SLOTS.find((s) => s === arg.trim()) ?? 'ideas';
   const p = await composeChannelPost(h.d, slot, h.now);

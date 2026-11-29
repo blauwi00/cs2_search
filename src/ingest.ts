@@ -18,6 +18,7 @@ import { parseScan, mergeScan, safeImg } from './core/recs.ts';
 import { sanitizeAssets, type AssetDetail } from './core/inspect.ts';
 import { ideasToTrack, checkStmts, cleanSnippet, newsImage, CHECK_AFTER, type IdeaRow } from './core/insights.ts';
 import { setMetaStmt, getMeta } from './core/channel.ts';
+import { parseMajorPo, mergePo, type PoMap } from './core/major.ts';
 import { parseSteamLive, steamLiveStmts, steamLiveFor, ruNamesStmts, rebuildRuLines } from './core/steamlive.ts';
 import { TelegramClient } from './telegram/api.ts';
 import { parseCollStats, parseCaseVols, loadCollections, collVolTasks, collCurrencies, loadReq, popReq, STEAM_CURRENCY_ID } from './core/collections.ts';
@@ -480,6 +481,15 @@ export async function handleIngest(req: Request, env: Env, now: number, rawDb?: 
       if (Object.keys(fresh).length) {
         const cur = await loadCollections(d);
         await setMetaStmt(d, 'collections_vol', JSON.stringify({ ...cur.vols, ...fresh })).run();
+      }
+      result.stored = Object.keys(fresh).length;
+    } else if (body.kind === 'major_po') {
+      // Точечные цены Steam на предметы мейджора от сборщика GitHub (запасной источник для «Табло мейджора», пока нет домашнего).
+      const fresh = parseMajorPo(body.items, now);
+      if (Object.keys(fresh).length) {
+        let cur: PoMap = {};
+        try { cur = JSON.parse((await getMeta(d, 'major_po')) ?? '{}'); } catch { cur = {}; }
+        await setMetaStmt(d, 'major_po', JSON.stringify(mergePo(cur, fresh))).run();
       }
       result.stored = Object.keys(fresh).length;
     } else if (body.kind === 'card') {

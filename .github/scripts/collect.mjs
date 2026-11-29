@@ -229,6 +229,30 @@ try {
     }
     if (got.length) console.log('Кейсы коллекций:', await toWorker('/ingest', { kind: 'collections_vol', fetchedAt: now(), items: got }));
   }
+  // «Табло мейджора»: точечные цены Steam (в долларах) на предметы мейджора из каталога — запасной источник, пока не работает домашний сборщик.
+  // По 4 предмета за запуск: 2 из главных (сувенирные наборы, Gold, Holo) и 2 из остальных; очередь идёт по кругу.
+  if (!HOME) {
+    const TAG = 'Singapore 2026';
+    const names = [...images.keys()].filter((n) => n.includes(TAG)).sort();
+    const main = names.filter((n) => /Souvenir Package$|\((Gold|Holo)\)/.test(n)), rest = names.filter((n) => !main.includes(n));
+    const slot = Math.floor(Date.now() / 600_000);
+    const at = (arr, k) => (arr.length ? [...new Set([arr[(slot * k) % arr.length], arr[(slot * k + 1) % arr.length]])] : []);
+    const pick = [...at(main, 2), ...at(rest, 2)];
+    console.log(`Мейджор: в каталоге ${names.length} предметов «${TAG}» (главных ${main.length})`);
+    const got = [];
+    for (const name of pick) {
+      if (!steamCan(12)) break;
+      try {
+        const q = new URLSearchParams({ appid: '730', currency: '1', market_hash_name: name });
+        const res = await fetch(`https://steamcommunity.com/market/priceoverview/?${q}`, { headers: { 'User-Agent': UA } });
+        steamReq++;
+        if (res.status === 429) { steamLimited = true; console.log('Steam 429 при ценах мейджора — стоп'); break; }
+        if (res.ok) { const b = await readJson(res); if (b?.success && b.lowest_price) got.push({ name, lowest_price: b.lowest_price, volume: b.volume ?? null }); }
+      } catch { /* пропускаем предмет */ }
+      await sleep(STEAM_GAP_MS);
+    }
+    if (got.length) console.log('Мейджор:', await toWorker('/ingest', { kind: 'major_po', fetchedAt: now(), items: got }));
+  }
   // «Окупается ли кейс» — раз в сутки (по запросу Worker): состав кейсов из открытого набора ByMykel/CSGO-API.
   if (needCaseEv && !HOME) {
     try {

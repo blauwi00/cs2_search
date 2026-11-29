@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { pickBoard, boardMoved, majorPost, shortName, changeBp, MAJOR_FINAL, type MajorRow } from '../src/core/major.ts';
+import { pickBoard, boardMoved, majorPost, shortName, changeBp, parseMajorPo, mergeRows, mergePo, MAJOR_FINAL, type MajorRow } from '../src/core/major.ts';
 
 const NOW = Date.parse('2026-11-28T12:00:00Z') / 1000;
 const row = (name: string, cents: number, listings = 100, at = NOW - 3600): MajorRow => ({ name, cents, listings, at });
@@ -45,4 +45,23 @@ test('текст: без прогнозов, с пометкой «не сове
   const t = majorPost(b, new Map([['USD', { base: 'USD', rateMicro: 41_000_000, rateDate: '2026-11-28', source: 't' }]]) as never, NOW, '2026-11-28');
   assert.ok(t.includes('Табло мейджора') && t.includes('не совет покупать') && t.includes('продавать нужно от'));
   assert.ok(!/выгодно|вырастет|стоит купить/i.test(t));
+});
+
+test('точечные цены сборщика GitHub: разбор, слияние, подпись «продаж за сутки»', () => {
+  const po = parseMajorPo([
+    { name: 'Sticker | s1mple (Gold) | Singapore 2026', lowest_price: '$52.10', volume: '14' },
+    { name: 'Singapore 2026 Mirage Souvenir Package', lowest_price: '$1.05', volume: '1,204' },
+    { name: 'Sticker | Team Spirit (Holo) | Singapore 2026', lowest_price: '$3.00', volume: '40' },
+    { name: 'AK-47 | Redline (Field-Tested)', lowest_price: '$10.00', volume: '500' }, // не мейджор
+    { name: 'Sticker | X | Singapore 2026', lowest_price: 'нет' },                       // нет цены
+  ], NOW);
+  assert.deepEqual(Object.keys(po).sort(), ['Singapore 2026 Mirage Souvenir Package', 'Sticker | Team Spirit (Holo) | Singapore 2026', 'Sticker | s1mple (Gold) | Singapore 2026']);
+  assert.deepEqual(po['Singapore 2026 Mirage Souvenir Package'], [105, 1204, NOW]);
+  const live: MajorRow[] = [row('Sticker | s1mple (Gold) | Singapore 2026', 5000, 80)];
+  const rows = mergeRows(live, po);
+  assert.equal(rows.filter((r) => r.name.includes('s1mple')).length, 1, 'живая цена важнее точечной');
+  const b = pickBoard(rows, {}, NOW, '2026-11-28')!.board;
+  const t = majorPost(b, new Map([['USD', { base: 'USD', rateMicro: 41_000_000, rateDate: '2026-11-28', source: 't' }]]) as never, NOW, '2026-11-28');
+  assert.ok(t.includes('продаж за сутки 1') && t.includes('объявлений 80'));
+  assert.equal(Object.keys(mergePo(po, { a: [1, 1, NOW + 1] })).length, 4);
 });

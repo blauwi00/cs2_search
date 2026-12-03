@@ -822,7 +822,10 @@ export const newsKb = (n: NewsItem, user: string | null): Keyboard => [[{ text: 
 const refsDue = async (ctx: Ctx): Promise<boolean> => { const c = await loadRefs(ctx.db); return c.daily && c.links.length > 0; };
 
 /** Объявления — только днём по Варшаве, чтобы не будить людей ночью. */
-const announceDue = (ctx: Ctx) => warsawHour(ctx.now) >= 10 && warsawHour(ctx.now) < 21 && ANNOUNCEMENTS.some((x) => ctx.now >= x.after);
+/** Есть ли невыпущенное объявление. Раньше проверялось только «наступила ли дата» — после выхода всех объявлений ветка
+ *  срабатывала впустую каждый день с 10 до 21 и не пускала посты по расписанию (выходили лишь слоты после 21:00). */
+export const announcePending = (now: number, done: string[]): boolean => warsawHour(now) >= 10 && warsawHour(now) < 21 && ANNOUNCEMENTS.some((x) => now >= x.after && !done.includes(x.id));
+const announceDue = async (ctx: Ctx): Promise<boolean> => { let done: string[] = []; try { done = JSON.parse((await getMeta(ctx.db, 'announce_done')) ?? '[]'); } catch { done = []; } return announcePending(ctx.now, Array.isArray(done) ? done : []); };
 
 /** Лимиты: не больше 3 новостей не от Valve за сутки и не больше 1 с Reddit; только днём по Варшаве; выключатель — meta extra_news_off=1. */
 // Новости HLTV и датамайна — один заголовок без сути (владелец 28.11: «0 инфы»): в канал не идут, пока не будет содержательного текста.
@@ -942,7 +945,7 @@ export async function jobChannel(ctx: Ctx): Promise<void> {
     }
   } else if (await extraNewsStep(ctx, chat, user, post, writes)) {
     // 1a. Новость не от Valve (Reddit, файлы игры, киберспорт): первые 3 — тебе в личку на одобрение, дальше — в канал.
-  } else if (announceDue(ctx)) {
+  } else if (await announceDue(ctx)) {
     // 1b. Разовое объявление о новых функциях (один раз, в дневные часы).
     let done: string[] = [];
     try { done = JSON.parse((await getMeta(ctx.db, 'announce_done')) ?? '[]'); } catch { done = []; }

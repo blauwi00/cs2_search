@@ -39,9 +39,12 @@ export async function loadRefs(d: D1Database): Promise<RefsConfig> {
   try { return parseRefs(JSON.parse(raw)); } catch { return emptyRefs(); }
 }
 
-const head = '<b>Реферальные ссылки и промокоды</b>';
+export const REFS_HEAD = 'Реферальные ссылки и промокоды';
+const head = `<b>${REFS_HEAD}</b>`;
 /** Текст в канале и первое сообщение в боте: только предупреждение, без ссылок. */
 export const refsWarning = (c: RefsConfig): string => `${head}\n\n${esc(c.text)}`;
+/** Пост в канале: предупреждение + где взять ссылки (их в канале нет). */
+export const refsChannelPost = (c: RefsConfig): string => `${refsWarning(c)}\n\n👇 Сами ссылки и промокоды — в боте: нажмите кнопку под постом, прочитайте условия и нажмите «Я прочитал».`;
 /** Сообщение после «Я прочитал»: названия, ссылки, промокоды. */
 export function refsLinks(c: RefsConfig): string {
   return [head, '', ...c.links.map((l) => `• <b>${esc(l.name)}</b>\n${esc(l.url)}${l.promo ? `\nПромокод: <code>${esc(l.promo)}</code>` : ''}`)].join('\n').replace(/\n(•)/, '\n\n$1').replace(/\n(•)/g, '\n\n$1').replace(/\n\n\n+/g, '\n\n');

@@ -28,7 +28,7 @@ import { steamListingUrl, type Fetcher } from '../utils/http.ts';
 import { deliverAt, enqueueStmt, enqueueEditsStmt, loadUserSettings, withDefaults, type Delivery } from './audience.ts';
 import { parseMarketWeek, dayAlertCats, dayAlertKeys, marketDayPost, type MarketWeek } from './marketweek.ts';
 import { selfCheckIssues, selfCheckInput, dueIssues } from './selfcheck.ts';
-import { loadRefs, refsWarning, refsChannelKb } from './refs.ts';
+import { loadRefs, refsChannelPost, refsChannelKb, REFS_HEAD } from './refs.ts';
 import { ANNOUNCEMENTS, buildCard, composeChannelPost, dueSlot, getMeta, setMetaStmt, botUsername, botButton, channelUrlOf, ALL_SLOTS, type Slot } from './channel.ts';
 import { ensureTodayIdeas, newsPost, newsRuLines, extraPost, EXTRA_BUTTON, type NewsItem } from './insights.ts';
 import { loadScan } from '../storage/scan.ts';
@@ -819,7 +819,18 @@ export const CARD_WAIT_SEC = 25 * 60;
 export const newsKb = (n: NewsItem, user: string | null): Keyboard => [[{ text: newsRuLines(n) ? '📰 Полный список в Steam' : '📰 Читать в Steam', url: n.url }], ...botButton(user)];
 
 /** Ежедневная публикация рефералок включена и есть хотя бы одна ссылка. */
-const refsDue = async (ctx: Ctx): Promise<boolean> => { const c = await loadRefs(ctx.db); return c.daily && c.links.length > 0; };
+/** Пост про рефералки — не чаще одного на REFS_EVERY других постов канала (просьба владельца 05.12.2026: выходил каждый день подряд).
+ *  Последний такой пост находим в channel_posts по заголовку, считаем посты после него. */
+export const REFS_EVERY = 20;
+export const refsGapOk = (postsSinceLast: number | null): boolean => postsSinceLast === null || postsSinceLast >= REFS_EVERY;
+const refsDue = async (ctx: Ctx): Promise<boolean> => {
+  const c = await loadRefs(ctx.db);
+  if (!c.daily || !c.links.length) return false;
+  const last = await ctx.db.prepare('SELECT MAX(at) AS at FROM channel_posts WHERE head = ?').bind(REFS_HEAD).first<{ at: number | null }>();
+  if (!last?.at) return true;
+  const n = await ctx.db.prepare('SELECT COUNT(*) AS n FROM channel_posts WHERE at > ?').bind(last.at).first<{ n: number }>();
+  return refsGapOk(n?.n ?? 0);
+};
 
 /** Объявления — только днём по Варшаве, чтобы не будить людей ночью. */
 /** Есть ли невыпущенное объявление. Раньше проверялось только «наступила ли дата» — после выхода всех объявлений ветка
@@ -963,7 +974,7 @@ export async function jobChannel(ctx: Ctx): Promise<void> {
   } else if (user && warsawHour(ctx.now) >= 12 && warsawHour(ctx.now) < 21 && (await getMeta(ctx.db, 'refs_done')) !== warsawDate(ctx.now) && await refsDue(ctx)) {
     // 1c. Рефералки владельца: раз в день предупреждение и кнопка в бота; ссылки человек получает только в боте после «Я прочитал».
     const c = await loadRefs(ctx.db);
-    if (await post(refsWarning(c), refsChannelKb(user), null)) writes.push(setMetaStmt(ctx.db, 'refs_done', warsawDate(ctx.now)));
+    if (await post(refsChannelPost(c), refsChannelKb(user), null)) writes.push(setMetaStmt(ctx.db, 'refs_done', warsawDate(ctx.now)));
   } else {
     // 2. Посты по расписанию.
     const doneRows = (await ctx.db.prepare(`SELECT key, value FROM meta WHERE key LIKE 'channel_done_%'`).all<{ key: string; value: string }>()).results;

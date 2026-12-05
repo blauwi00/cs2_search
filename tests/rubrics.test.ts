@@ -16,9 +16,9 @@ const fx = new Map([['USD', USD]]) as Map<any, any>;
 const MON13 = Date.parse('2026-11-02T12:05:00Z') / 1000; // понедельник 13:05 по Варшаве
 const SECRET = 'ingest_secret_test_123';
 
-test('рубрика по дню недели; слот 13:00 в расписании', () => {
+test('рубрика по дню недели; слот 14:00 в расписании', () => {
   assert.deepEqual([0, 1, 2, 3, 4, 5, 6].map(rubricFor), ['story', CASEEV_PAUSED ? 'story' : 'caseev', 'story', 'story', CASEEV_PAUSED ? 'story' : 'caseev', 'story', 'tracked']);
-  assert.equal(dueSlot(MON13, {}), 'rubric');
+  assert.equal(dueSlot(MON13 + 3600, {}), 'rubric');
 });
 
 test('сборщик: износ по диапазону float, StatTrak™, ножи и перчатки', () => {

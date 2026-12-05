@@ -20,6 +20,7 @@ import { ideasToTrack, checkStmts, cleanSnippet, newsImage, CHECK_AFTER, type Id
 import { setMetaStmt, getMeta } from './core/channel.ts';
 import { parseMarketWeek } from './core/marketweek.ts';
 import { parseIndexPoints, parseAnomalies } from './core/v2data.ts';
+import { parsePack } from './core/chposts.ts';
 import { parseMajorPo, mergePo, type PoMap } from './core/major.ts';
 import { parseSteamLive, steamLiveStmts, steamLiveFor, ruNamesStmts, rebuildRuLines } from './core/steamlive.ts';
 import { TelegramClient } from './telegram/api.ts';
@@ -120,6 +121,7 @@ export async function handleIngest(req: Request, env: Env, now: number, rawDb?: 
       writes: Object.fromEntries(Object.entries(await db.counters(d, now)).filter(([k]) => k.startsWith('w:'))),
       collVol: await (async () => { try { const c = await loadCollections(d); const t = collVolTasks(c.stats, c.vols, now, await collCurrencies(d), await loadReq(d)); await popReq(d, t); return t.map((x) => ({ ...x, id: STEAM_CURRENCY_ID[x.code] })); } catch { return []; } })(),
       needV2Market: (await getMeta(d, 'v2_market_day')) !== new Date(now * 1000).toISOString().slice(0, 10),
+      needChannelPack: await (async () => { try { return now - (Number(JSON.parse((await getMeta(d, 'channel_pack')) ?? '{}').at) || 0) >= 3 * 3600; } catch { return true; } })(),
       needMarketDay: await (async () => { try { return now - (Number(JSON.parse((await getMeta(d, 'market_day')) ?? '{}').at) || 0) >= 3300; } catch { return true; } })(),
       needMarketWeek: await (async () => { try { return (JSON.parse((await getMeta(d, 'market_week')) ?? '{}').to ?? '') !== new Date(now * 1000).toISOString().slice(0, 10); } catch { return true; } })(),
       needCaseEv: await (async () => { try { return now - (JSON.parse((await getMeta(d, 'case_ev')) ?? '{}').at ?? 0) > 20 * 3600; } catch { return true; } })(),
@@ -492,6 +494,12 @@ export async function handleIngest(req: Request, env: Env, now: number, rawDb?: 
         await setMetaStmt(d, 'collections_vol', JSON.stringify({ ...cur.vols, ...fresh })).run();
       }
       result.stored = Object.keys(fresh).length;
+    } else if (body.kind === 'channel_pack') {
+      // «Пакет канала» от сборщика: табло мейджора по площадкам, разница цен, коллекции (проверяется, лишнее отбрасывается).
+      const pk = parsePack(body as unknown as Record<string, unknown>, now);
+      if (!pk) return json({ ok: false, error: 'bad_pack' }, 400);
+      await setMetaStmt(d, 'channel_pack', JSON.stringify(pk)).run();
+      result.stored = pk.major.items.length + pk.spread.length + pk.colls.length;
     } else if (body.kind === 'v2_market') {
       // Ценолов 2.0: точки индексов (фиксированная корзина) и события радара (считает сборщик по архиву).
       const b = body as unknown as { day?: unknown; indices?: unknown; anomalies?: unknown; baskets?: unknown };
@@ -525,7 +533,7 @@ export async function handleIngest(req: Request, env: Env, now: number, rawDb?: 
       result.stored = Object.keys(fresh).length;
     } else if (body.kind === 'card') {
       // Картинка поста канала (JPEG, base64). Адрес Worker запоминаем: по нему Telegram возьмёт картинку.
-      const id = typeof body.id === 'string' && /^(ideas|trends|cases|weekly|rally|caseev|news|story)-\d{4}-\d{2}-\d{2}$/.test(body.id) ? body.id : null;
+      const id = typeof body.id === 'string' && /^(ideas|trends|cases|weekly|rally|caseev|news|story|pulse|marketday|radar|majorsites|spread|collection|guide)-\d{4}-\d{2}-\d{2}$/.test(body.id) ? body.id : null;
       const jpg = typeof body.jpg === 'string' && body.jpg.length < 1_500_000 && body.jpg.startsWith('/9j/') ? body.jpg : null;
       if (!id || !jpg) return json({ ok: false, error: 'bad_card' }, 400);
       await d.batch([

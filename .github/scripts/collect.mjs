@@ -49,7 +49,7 @@ async function toWorker(path, body) {
   return JSON.parse(text);
 }
 
-const { items, needCatalog, fx = {}, imgCursor = 0, rally = null, steamPauseUntil = 0, newsNeedRu = [], missingImages = [], needSteamAvg = [], steamAvgAt = 0, inventorySync = [], trackNames = [], card = null, sitePriceNames = [], needCaseEv = false, collVol = [], sitePricePartial = false, needMarketWeek = false, needMarketDay = false, needV2Market = false } = await toWorker('/ingest/items');
+const { items, needCatalog, fx = {}, imgCursor = 0, rally = null, steamPauseUntil = 0, newsNeedRu = [], missingImages = [], needSteamAvg = [], steamAvgAt = 0, inventorySync = [], trackNames = [], card = null, sitePriceNames = [], needCaseEv = false, collVol = [], sitePricePartial = false, needMarketWeek = false, needMarketDay = false, needV2Market = false, needChannelPack = false } = await toWorker('/ingest/items');
 
 // Бережём Steam: не больше STEAM_MAX_REQ запросов за запуск (раньше было до ~140 — Steam отвечал 429 почти каждый запуск).
 // После 429 — сразу стоп и пауза на несколько запусков (её держит Worker: steamPauseUntil, растёт 30 мин → 3 ч).
@@ -179,6 +179,7 @@ try {
 // сразу рассылаем по всем предметам наблюдения; иначе — только по новым предметам. Цены в USD, Worker переводит по НБУ.
 let steamAvg = new Map();
 let steamFileAt = 0; // время версии прайса Steam (для подписи архива)
+let collectionsJson = null; // состав коллекций ByMykel (для «пакета канала»)
 try {
   const res = await fetch('https://prices.csgotrader.app/latest/steam.json', { headers: { 'User-Agent': UA } });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -206,7 +207,8 @@ try {
       const r = await fetch('https://raw.githubusercontent.com/ByMykel/CSGO-API/main/public/api/en/collections.json', { headers: { 'User-Agent': UA } });
       if (!r.ok) throw new Error(`collections.json: HTTP ${r.status}`);
       const { buildCollections } = await import('./collections.mjs');
-      const list = buildCollections(await r.json(), steamAvg);
+      collectionsJson = await r.json();
+      const list = buildCollections(collectionsJson, steamAvg);
       console.log('Коллекции:', list.length, await toWorker('/ingest', { kind: 'collections_stats', fetchedAt: now(), items: list }));
       // Для анализа: сводка по коллекциям с ценами (m7 — неделя к месяцу, m30 — месяц к трём, в % от 100), без секретов и личных данных.
       for (const c of list.filter((x) => x.k >= 5).sort((x, y) => (y.m30 ?? 0) - (x.m30 ?? 0))) console.log(`REEL коллекция | ${c.name} | выход ${c.rel ?? '?'} | скинов ${c.n}, с ценой ${c.k} | m7=${c.m7} m30=${c.m30} up=${c.up} | кейсы: ${c.crates.map((x) => `${x.name} d1=${x.d1} d7=${x.d7} d30=${x.d30} d90=${x.d90}`).join('; ') || '-'}`);
@@ -555,6 +557,18 @@ if (!HOME && steamAvg.size) {
             console.log('Рынок за сутки:', await toWorker('/ingest', { kind: 'market_day', fetchedAt: now(), ...w }));
           } else console.log('Рынок за сутки: нет вчерашнего файла');
         } catch (e) { console.error('Рынок за сутки: ОШИБКА —', e.message); }
+      }
+      // «Пакет для канала» (раз в несколько часов по запросу Worker): табло мейджора по площадкам, «одна вещь — разные цены», коллекции.
+      if (needChannelPack) {
+        try {
+          const { fetchDay } = await import('./marketweek.mjs');
+          const { buildChannelPack } = await import('./chpack.mjs');
+          const yday = new Date(utcNow.getTime() - 86400000).toISOString().slice(0, 10), baseDay = '2026-11-27';
+          const [y, base] = await Promise.all([fetchDay({ repo, token, path: dayPath(yday) }), fetchDay({ repo, token, path: dayPath(baseDay) })]);
+          const pack = buildChannelPack({ now: rows, y, base, collections: collectionsJson, day, yday, baseDay });
+          console.log(`Пакет канала: мейджор ${pack.major.total} (в пакете ${pack.major.items.length}), разница цен ${pack.spread.length}, коллекций ${pack.colls.length}`);
+          console.log('Пакет канала:', await toWorker('/ingest', { kind: 'channel_pack', fetchedAt: now(), ...pack }));
+        } catch (e) { console.error('Пакет канала: ОШИБКА —', e.message); }
       }
       // Ценолов 2.0: индексы рынка (фиксированная корзина с базового дня) и радар аномалий — раз в сутки по запросу Worker.
       if (needV2Market) {

@@ -63,10 +63,10 @@ test('итог недели: индекс кейсов, лидеры, идеи; 
   assert.equal(yesterdayLine([idea({ outcome: 'gone' })]), null, 'нет данных — не выдумываем итог');
 });
 
-test('расписание: итог недели — только в воскресенье в 19:00', () => {
-  const sun19 = Date.parse('2026-11-08T18:10:00Z') / 1000;
-  assert.equal(dueSlot(sun19, { ideas: '2026-11-08', trends: '2026-11-08' }), 'weekly');
-  assert.equal(dueSlot(sun19 - 86400, { ideas: '2026-11-07', trends: '2026-11-07' }), null, 'в субботу нет');
+test('расписание: итог недели — только в воскресенье в 20:00', () => {
+  const sun20 = Date.parse('2026-11-08T19:10:00Z') / 1000;
+  assert.equal(dueSlot(sun20, { evening: '2026-11-08' }), 'weekly');
+  assert.equal(dueSlot(sun20 - 86400, { evening: '2026-11-07' }), null, 'в субботу нет');
 });
 
 test('обновления CS2: первые новости только запоминаются, новые публикуются в канал один раз со ссылкой', async () => {

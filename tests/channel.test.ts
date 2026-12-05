@@ -12,6 +12,7 @@ import type { ScanEntry } from '../src/core/recs.ts';
 import { renderMoney, UAH_CUR } from '../src/utils/money.ts';
 
 const AT10 = Date.parse('2026-11-04T09:05:00Z') / 1000; // 10:05 по Варшаве
+const AT12 = AT10 + 2 * 3600; // 12:05 — слот «Рекомендации»
 const EUR = { base: 'EUR' as const, rateMicro: 45_000_000, rateDate: '2026-11-04', source: 'nbu' };
 const USD = { base: 'USD' as const, rateMicro: 40_000_000, rateDate: '2026-11-04', source: 'nbu' };
 const FX = new Map([['EUR', EUR], ['USD', USD]] as const);
@@ -31,12 +32,14 @@ test('посты: «Рекомендации дня» с полной цепоч
   assert.ok(!c.includes('Fever Case'), 'без изменений — не показываем');
 });
 
-test('расписание: каждый слот один раз в день, пропущенный — в пределах 3 часов', () => {
-  const none = { ideas: null, trends: null, cases: null };
-  assert.equal(dueSlot(AT10, none), 'ideas');
-  assert.equal(dueSlot(AT10, { ...none, ideas: '2026-11-04' }), null);
-  assert.equal(dueSlot(Date.parse('2026-11-04T06:00:00Z') / 1000, none), null, '07:00 — рано');
-  assert.equal(dueSlot(Date.parse('2026-11-04T14:30:00Z') / 1000, { ...none, ideas: '2026-11-04' }), 'trends');
+test('расписание: каждый слот один раз в день, окно — до следующего слота', () => {
+  assert.equal(dueSlot(AT10, {}), 'pulse');
+  assert.equal(dueSlot(AT10, { pulse: '2026-11-04' }), null);
+  assert.equal(dueSlot(Date.parse('2026-11-04T06:00:00Z') / 1000, {}), null, '07:00 — рано');
+  assert.equal(dueSlot(AT10 + 2 * 3600, { pulse: '2026-11-04' }), 'ideas');
+  assert.equal(dueSlot(Date.parse('2026-11-04T15:30:00Z') / 1000, {}), 'radar', '16:30 — радар, пропущенные раньше не догоняем');
+  assert.equal(dueSlot(Date.parse('2026-11-04T20:10:00Z') / 1000, {}), 'backup', '21:10 — страховка');
+  assert.equal(dueSlot(Date.parse('2026-11-04T21:10:00Z') / 1000, {}), null, '22:10 — поздно');
 });
 
 test('канал: /channel проверяет права бота, публикует приветствие; по расписанию — пост с кнопкой на бота', async () => {
@@ -78,11 +81,11 @@ test('канал: /channel проверяет права бота, публик�
     { name: 'Revolution Case', offers: { skinport: { p: 10, q: 50 } }, s7: { median: 13, volume: 300 }, s30: { median: 12.5, volume: 1200 } },
   ] }) }), env, t);
   sent.length = 0;
-  await runCycle(env, { now: AT10, fetcher });
-  await runCycle(env, { now: AT10 + 400, fetcher });
+  await runCycle(env, { now: AT12, fetcher });
+  await runCycle(env, { now: AT12 + 400, fetcher });
   // Картинку никто не нарисовал (сборщика в тесте нет) — пост уходит без неё через 25 минут.
-  await runCycle(env, { now: AT10 + 26 * 60, fetcher });
-  await runCycle(env, { now: AT10 + 34 * 60, fetcher });
+  await runCycle(env, { now: AT12 + 26 * 60, fetcher });
+  await runCycle(env, { now: AT12 + 34 * 60, fetcher });
   const posts = sent.filter((s) => (s.method === 'sendMessage' || s.method === 'sendPhoto') && s.body.chat_id === -1001234);
   assert.equal(posts.length, 1, 'один пост за слот');
   assert.match(posts[0].body.text, /^<b>Идея дня: /);
@@ -134,26 +137,26 @@ test('картинка поста: Worker заказывает её у сбор�
     { match: (u) => u.startsWith('https://bank.gov.ua/'), respond: () => json(fixtureJson('nbu.json')) },
   ]);
   const posts = () => sent.filter((s) => (s.method === 'sendMessage' || s.method === 'sendPhoto') && s.body.chat_id === -1001234);
-  await runCycle(env, { now: AT10, fetcher });
-  await runCycle(env, { now: AT10 + 120, fetcher });
+  await runCycle(env, { now: AT12, fetcher });
+  await runCycle(env, { now: AT12 + 120, fetcher });
   assert.equal(posts().length, 0, 'ждём картинку');
-  const items = await (await handleIngest(new Request('https://cs2.example.dev/ingest/items', { headers: hdr }), env, AT10 + 150)).json() as { card: { id: string; slot: string; deals: { buyPrice: string }[] } };
+  const items = await (await handleIngest(new Request('https://cs2.example.dev/ingest/items', { headers: hdr }), env, AT12 + 150)).json() as { card: { id: string; slot: string; deals: { buyPrice: string }[] } };
   assert.equal(items.card.id, 'ideas-2026-11-04');
   assert.match(items.card.deals[0].buyPrice, /\$$/, 'суммы на картинке — в долларах');
   const jpg = '/9j/' + Buffer.from('fake-jpeg').toString('base64');
-  const up = await handleIngest(new Request('https://cs2.example.dev/ingest', { method: 'POST', headers: hdr, body: JSON.stringify({ kind: 'card', fetchedAt: AT10, id: items.card.id, jpg }) }), env, AT10 + 300);
+  const up = await handleIngest(new Request('https://cs2.example.dev/ingest', { method: 'POST', headers: hdr, body: JSON.stringify({ kind: 'card', fetchedAt: AT12, id: items.card.id, jpg }) }), env, AT12 + 300);
   assert.equal(up.status, 200);
-  await runCycle(env, { now: AT10 + 450, fetcher });
+  await runCycle(env, { now: AT12 + 450, fetcher });
   assert.equal(posts().length, 1);
   assert.equal(posts()[0].method, 'sendPhoto', 'картинка — настоящее фото, а не ссылка с превью');
-  assert.equal(posts()[0].body.photo, `https://cs2.example.dev/card/ideas-2026-11-04.jpg?v=${AT10 + 300}`);
+  assert.equal(posts()[0].body.photo, `https://cs2.example.dev/card/ideas-2026-11-04.jpg?v=${AT12 + 300}`);
   const img = await handleCard(new URL('https://cs2.example.dev/card/ideas-2026-11-04.jpg'), env);
   assert.equal(img.headers.get('Content-Type'), 'image/jpeg');
   assert.equal((await handleCard(new URL('https://x/card/../../etc.jpg'), env)).status, 404);
-  const again = await (await handleIngest(new Request('https://cs2.example.dev/ingest/items', { headers: hdr }), env, AT10 + 500)).json() as { card: unknown };
+  const again = await (await handleIngest(new Request('https://cs2.example.dev/ingest/items', { headers: hdr }), env, AT12 + 500)).json() as { card: unknown };
   assert.equal(again.card, null, 'заказ закрыт');
-  // Тренды в 15:00: картинку никто не прислал — через 25 минут пост уходит без неё.
-  const AT15 = AT10 + 5 * 3600;
+  // 16:00 (радара нет — «Растут в цене»): картинку никто не прислал — через 25 минут пост уходит без неё.
+  const AT15 = AT10 + 6 * 3600;
   await runCycle(env, { now: AT15, fetcher });
   await runCycle(env, { now: AT15 + 120, fetcher });
   await runCycle(env, { now: AT15 + 28 * 60, fetcher });

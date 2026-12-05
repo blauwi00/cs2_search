@@ -29,7 +29,9 @@ import { deliverAt, enqueueStmt, enqueueEditsStmt, loadUserSettings, withDefault
 import { parseMarketWeek, dayAlertCats, dayAlertKeys, marketDayPost, type MarketWeek } from './marketweek.ts';
 import { selfCheckIssues, selfCheckInput, dueIssues } from './selfcheck.ts';
 import { loadRefs, refsChannelPost, refsChannelKb, REFS_HEAD } from './refs.ts';
-import { ANNOUNCEMENTS, buildCard, composeChannelPost, dueSlot, getMeta, setMetaStmt, botUsername, botButton, channelUrlOf, ALL_SLOTS, type Slot } from './channel.ts';
+/** Между плановыми постами канала — не меньше 45 минут (срочные новости идут сразу). */
+export const CHANNEL_GAP_SEC = 45 * 60;
+import { ANNOUNCEMENTS, buildCard, composeChannelPost, kindsToday, kindsStmt, DAY_TARGET, dueSlot, getMeta, setMetaStmt, botUsername, botButton, channelUrlOf, ALL_SLOTS, type Slot } from './channel.ts';
 import { ensureTodayIdeas, newsPost, newsRuLines, extraPost, EXTRA_BUTTON, type NewsItem } from './insights.ts';
 import { loadScan } from '../storage/scan.ts';
 import { parseNbuDisplay } from '../currency/display.ts';
@@ -980,9 +982,20 @@ export async function jobChannel(ctx: Ctx): Promise<void> {
     const doneRows = (await ctx.db.prepare(`SELECT key, value FROM meta WHERE key LIKE 'channel_done_%'`).all<{ key: string; value: string }>()).results;
     const done = Object.fromEntries(ALL_SLOTS.map((k) => [k, doneRows.find((r) => r.key === `channel_done_${k}`)?.value ?? null])) as Record<Slot, string | null>;
     const slot = dueSlot(ctx.now, done);
-    if (slot) {
+    // Посты за сегодня (по Варшаве), без рефералок: норма — DAY_TARGET; между плановыми — не меньше 45 минут.
+    const recentPosts = slot ? (await ctx.db.prepare('SELECT at, head FROM channel_posts WHERE at >= ?').bind(ctx.now - 86400).all<{ at: number; head: string }>()).results : [];
+    const lastAt = recentPosts.reduce((m, r) => Math.max(m, r.at), 0);
+    const todayN = recentPosts.filter((r) => warsawDate(r.at) === warsawDate(ctx.now) && r.head !== REFS_HEAD).length;
+    if (slot && ctx.now - lastAt >= CHANNEL_GAP_SEC) {
       writes.push(setMetaStmt(ctx.db, `channel_done_${slot}`, warsawDate(ctx.now)));
-      const p = await composeChannelPost(ctx.db, slot, ctx.now);
+      const rejected: string[] = [];
+      const p = slot === 'backup' && todayN >= DAY_TARGET ? null
+        : await composeChannelPost(ctx.db, slot, ctx.now, { reject: (k, why) => rejected.push(`${k}: ${why.join('; ')}`) });
+      if (rejected.length) await db.log(ctx.db, 'warn', 'channel', 'lint', rejected.join(' | ').slice(0, 300), ctx.now);
+      if (p?.kind) writes.push(kindsStmt(ctx.db, ctx.now, [...(await kindsToday(ctx.db, ctx.now)), p.kind]));
+      if (slot === 'backup' && !p && todayN < DAY_TARGET) {
+        await sendAdmin(ctx, 'tech', 'channel', `📣 Канал: сегодня вышло ${todayN} из ${DAY_TARGET} постов, страховке нечего добавить — нет свежих данных (сборщик?).${rejected.length ? `\nЗабраковано: ${esc(rejected.join('; ').slice(0, 300))}` : ''}`, [], null, writes);
+      }
       for (const [k, v] of p?.meta ?? []) writes.push(setMetaStmt(ctx.db, k, v));
       if (p?.card) {
         // Сначала — картинка: сборщик нарисует её за ~10 минут, тогда и опубликуем.

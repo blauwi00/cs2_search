@@ -9,9 +9,10 @@ import { newsPost, newsRuLines, type NewsItem } from '../core/insights.ts';
 import { newsKb } from '../core/pipeline.ts';
 import { say, type H } from './context.ts';
 import { nextAllowed } from '../core/audience.ts';
-import { composeChannelPost, botButton, botUsername, getMeta, setMetaStmt, channelUrlOf, SLOTS, ALL_SLOTS, type Slot } from '../core/channel.ts';
+import { composeChannelPost, composeKind, kindsToday, kindsStmt, botButton, botUsername, getMeta, setMetaStmt, channelUrlOf, SLOTS, ALL_SLOTS, type Slot } from '../core/channel.ts';
+import { KIND_RU, lintPost, type Kind } from '../core/chposts.ts';
 
-const SLOT_RU: Record<Slot, string> = { ideas: 'Рекомендации дня + итог недельной давности (10:00)', market: 'Рынок за неделю: при движении от 4% и по воскресеньям (11:00)', rubric: 'Рубрика дня: «Окупается ли кейс» пн/чт, «Что отслеживают» сб, «Истории CS2» вт/ср/пт/вс (13:00)', trends: 'Растут в цене (15:00)', cases: 'Кейсы: дорожают/дешевеют (20:00)', weekly: 'Итог недели (вс 19:00)' };
+const SLOT_RU: Record<Slot, string> = { pulse: 'Пульс рынка (10:00)', ideas: 'Рекомендации дня (12:00)', rubric: 'Рубрика: мейджор / коллекция дня / что отслеживают (14:00)', radar: 'Радар: резко сдвинулись (16:00)', evening: 'История CS2 или справочник (18:00)', weekly: 'Итоги недели (вс 20:00)', backup: 'Страховка: добор до 5 постов (21:00)' };
 
 export async function channelCommand(h: H, arg: string): Promise<void> {
   if (!h.isAdmin) return;
@@ -78,30 +79,43 @@ export async function postPreview(h: H, arg: string): Promise<void> {
       `Точечных цен со сборщика GitHub: <b>${poN}</b> (свежих ${poFresh})`,
       (r?.n ?? 0) || poFresh ? 'Пост: <code>/post rubric</code>' : 'Табло пока не соберётся: цен на предметы мейджора ещё нет.'].join('\n'));
   }
-  const slot = ALL_SLOTS.find((s) => s === arg.trim()) ?? 'ideas';
-  const p = await composeChannelPost(h.d, slot, h.now);
-  if (!p) return say(h, `Для «${SLOT_RU[slot]}» сейчас нечего публиковать — нет подходящих данных. Другие: <code>/post ideas</code>, <code>/post rubric</code>, <code>/post trends</code>, <code>/post cases</code>, <code>/post weekly</code>`);
+  // /post <слот> — что вышло бы в этом слоте сейчас (с запасными); /post <вид> — конкретный вид поста (pulse, radar, collection, guide…).
+  const a = arg.trim();
+  const kind = (Object.keys(KIND_RU) as Kind[]).find((k) => k === a) ?? null;
+  const slot = ALL_SLOTS.find((s) => s === a) ?? 'pulse';
+  const p = kind ? await composeKind(h.d, kind, h.now) : await composeChannelPost(h.d, slot, h.now, { ignoreToday: true });
+  const label = kind ? KIND_RU[kind] : SLOT_RU[slot];
+  if (!p) return say(h, `Для «${label}» сейчас нечего публиковать — нет свежих данных.\nСлоты: ${ALL_SLOTS.map((s) => `<code>/post ${s}</code>`).join(', ')}\nВиды: ${(Object.keys(KIND_RU) as Kind[]).map((k) => `<code>/post ${k}</code>`).join(', ')}`);
+  const lint = lintPost(p.text, !!(p.card || p.image));
+  if (lint.length) await say(h, `⚠️ Проверка поста: ${esc(lint.join('; '))}`);
   const channel = await getMeta(h.d, 'channel_id');
   await say(h, '👀 <b>Предпросмотр</b> — так пост будет выглядеть в канале:');
   // Как в канале: настоящее фото (готовая карточка, если её уже нарисовал сборщик, иначе картинка предмета), а не ссылка с превью.
   const origin = await getMeta(h.d, 'public_origin');
   const card = p.card && origin ? await h.d.prepare('SELECT created_at FROM cards WHERE id = ?').bind(p.card.id).first<{ created_at: number }>() : null;
   const image = card && origin && p.card ? `${origin}/card/${p.card.id}.jpg?v=${card.created_at}` : p.image;
-  await h.tg.sendPost(h.uid, p.text, [...botButton(await botUsername(h.d, h.tg)), ...(channel ? [[{ text: '📣 Опубликовать сейчас', callback_data: `chpost:${slot}` }]] : [])], image);
+  await h.tg.sendPost(h.uid, p.text, [...botButton(await botUsername(h.d, h.tg)), ...(channel ? [[{ text: '📣 Опубликовать сейчас', callback_data: `chpost:${kind ?? slot}` }]] : [])], image);
 }
 
 export async function publishNow(h: H, slot: string): Promise<void> {
   if (!h.isAdmin) return;
   const channel = await getMeta(h.d, 'channel_id');
-  const s = ALL_SLOTS.find((x) => x === slot);
-  if (!channel || !s) return say(h, 'Канал не подключён: /channel');
-  const p = await composeChannelPost(h.d, s, h.now);
+  const s = ALL_SLOTS.find((x) => x === slot), k = (Object.keys(KIND_RU) as Kind[]).find((x) => x === slot);
+  if (!channel || (!s && !k)) return say(h, 'Канал не подключён: /channel');
+  const p = k ? await composeKind(h.d, k, h.now) : await composeChannelPost(h.d, s!, h.now, { ignoreToday: true });
   if (!p) return say(h, 'Сейчас нечего публиковать.');
   if (p.meta?.length) await h.d.batch(p.meta.map(([k, v]) => setMetaStmt(h.d, k, v)));
   try {
     const origin = await getMeta(h.d, 'public_origin');
     const card = p.card && origin ? await h.d.prepare('SELECT created_at FROM cards WHERE id = ?').bind(p.card.id).first<{ created_at: number }>() : null;
-    await h.tg.sendPost(Number(channel), p.text, botButton(await botUsername(h.d, h.tg)), card && origin && p.card ? `${origin}/card/${p.card.id}.jpg?v=${card.created_at}` : p.image);
+    const m = await h.tg.sendPost(Number(channel), p.text, botButton(await botUsername(h.d, h.tg)), card && origin && p.card ? `${origin}/card/${p.card.id}.jpg?v=${card.created_at}` : p.image);
+    // Учёт как у расписания: вид поста сегодня больше не повторится, пост считается в дневную норму.
+    const kd = p.kind ?? k;
+    const rec = [
+      ...(kd ? [kindsStmt(h.d, h.now, [...(await kindsToday(h.d, h.now)), kd])] : []),
+      ...(m?.message_id ? [h.d.prepare('INSERT OR IGNORE INTO channel_posts (msg_id, at, head, photo) VALUES (?, ?, ?, ?)').bind(m.message_id, h.now, p.text.replace(/<[^>]+>/g, '').split('\n')[0]!.slice(0, 120), card || p.image ? 1 : 0)] : []),
+    ];
+    if (rec.length) await h.d.batch(rec);
     return say(h, '✅ Опубликовано.');
   } catch (e) {
     return say(h, `❌ ${esc((e as Error).message).slice(0, 200)}`);

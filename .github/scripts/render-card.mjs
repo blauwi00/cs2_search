@@ -17,7 +17,8 @@ function loadPlaywright() {
   throw new Error('playwright-core не найден');
 }
 
-const ACCENT = { ideas: '#3ee08f', trends: '#ffa94d', cases: '#ffd43b', weekly: '#74c0fc', rally: '#3ee08f', caseev: '#ff922b', news: '#e7b24c', story: '#b197fc' };
+const ACCENT = { ideas: '#3ee08f', trends: '#ffa94d', cases: '#ffd43b', weekly: '#74c0fc', rally: '#3ee08f', caseev: '#ff922b', news: '#e7b24c', story: '#b197fc',
+  pulse: '#4dabf7', marketday: '#4dabf7', radar: '#ff8787', majorsites: '#ffd43b', spread: '#20c997', collection: '#e599f7', guide: '#e7b24c' };
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const img = (u, size) => u
   ? `<div class="pic" style="width:${size}px;height:${size}px"><img src="${esc(u)}"></div>`
@@ -33,7 +34,32 @@ function rows(list, size = 60) {
     </div>`).join('');
 }
 
+// Новые виды (декабрь 2026): «табло» — крупная цифра слева и список справа; «цитата» — как история.
+function board(c) {
+  const a = ACCENT[c.slot] ?? '#74c0fc';
+  const items = (c.items ?? []).slice(0, 6);
+  const withImg = items.some((x) => x.img);
+  const size = items.length > 5 ? 44 : 54;
+  const pill = (x) => {
+    const col = x.upward === true ? '#3ee08f' : x.upward === false ? '#ff6b6b' : '#f1f3f5';
+    const bg = x.upward === true ? 'rgba(62,224,143,.13)' : x.upward === false ? 'rgba(255,107,107,.13)' : 'rgba(255,255,255,.08)';
+    return x.pill ? `<div class="pill" style="color:${col};background:${bg}">${esc(x.pill)}</div>` : '';
+  };
+  const pic = (x) => (x.img ? img(x.img, size) : `<div class="pic" style="width:${size}px;height:${size}px;font-size:${Math.round(size / 2.4)}px;font-weight:800;color:${a}">${esc((x.name.replace(/^★ |^StatTrak™ |^Souvenir /, '')[0] ?? '•').toUpperCase())}</div>`);
+  const list = `<div class="cols1" style="gap:8px">${items.map((x) => `
+    <div class="row" style="padding:${withImg ? '4px 16px 4px 4px' : '12px 18px'}">${withImg ? pic(x) : ''}
+      <div class="rn"><div class="nm">${esc(x.name)}</div>${x.sub ? `<div class="sub" style="margin:0">${esc(x.sub)}</div>` : ''}</div>${pill(x)}</div>`).join('')}</div>`;
+  const left = c.big
+    ? `<div class="bigbox" style="width:330px;padding-top:6px">${c.img ? `<div class="glow" style="margin-bottom:10px">${img(c.img, 170)}</div>` : ''}<div class="big" style="font-size:${c.big.length > 7 ? 76 : 100}px;color:${c.big.startsWith('−') ? '#ff6b6b' : c.big.startsWith('+') ? '#3ee08f' : a}">${esc(c.big)}</div><div class="sub" style="font-size:20px">${esc(c.bigLabel ?? '')}</div></div>`
+    : c.img ? `<div class="glow">${img(c.img, 260)}</div>` : '';
+  return `<div class="week" style="align-items:${c.big ? 'flex-start' : 'center'};flex:1">${left}${list}</div>`;
+}
+
 function body(c) {
+  if (c.layout === 'board') return board(c);
+  if (c.layout === 'quote') {
+    return `<div style="flex:1;display:flex;align-items:center;gap:36px">${c.img ? `<div class="glow">${img(c.img, 240)}</div>` : ''}<div style="font-size:40px;line-height:1.3;font-weight:600;color:#e9ecef;max-width:${c.img ? 780 : 1040}px;border-left:6px solid ${ACCENT[c.slot] ?? '#e7b24c'};padding-left:28px">${esc(c.quote ?? '')}</div></div>`;
+  }
   if (c.slot === 'rally') {
     return `
       <div class="week">

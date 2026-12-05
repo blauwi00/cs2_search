@@ -10,20 +10,41 @@ import { warsawDate, warsawHour } from '../utils/time.ts';
 import type { Currency } from '../types/market.ts';
 import { loadScan } from '../storage/scan.ts';
 import { loadLatestFx } from '../storage/db.ts';
-import { CHECK_AFTER, ensureTodayIdeas, ideasPost, weeklyPost, type CaseStat, type IdeaRow } from './insights.ts';
+import { CHECK_AFTER, ensureTodayIdeas, ideasPost, type CaseStat, type IdeaRow } from './insights.ts';
 import { formatUah, formatSignedUah, renderMoney } from '../utils/money.ts';
 import { loadRates, curFor } from '../currency/display.ts';
 import { rubricFor, pickCaseEV, caseEvPost, caseEvCard, trackedPost, storyPost, storyAt, storyQuote, TRACKED_MIN_USERS, type RubricKind, type CaseEV } from './rubrics.ts';
-import { parseMarketWeek, marketDue, marketPost, type MarketWeek } from './marketweek.ts';
+import { parseMarketWeek, marketPost, type MarketWeek } from './marketweek.ts';
 import { composeMajor, type BaseMap, type PoMap } from './major.ts';
 import { hook, dealBlock, dealLines, moveLine, FOOT_DEALS, pct, plus, ruDate } from './postfmt.ts';
+import { pulsePost, marketDayDraft, radarPost, majorSitesPost, spreadPost, collectionPost, guidePost, weeklyDraft, lintPost, packFresh, dm, type Kind, type Draft, type ChPack, type IdxRow, type AnomRow, type WeekIdea } from './chposts.ts';
 
-export type Slot = 'ideas' | 'market' | 'rubric' | 'trends' | 'cases' | 'weekly';
+/** Слоты канала (Варшава). Окно слота — до часа until; между плановыми постами — не меньше 45 минут (pipeline).
+ *  10 «Пульс рынка», 12 «Рекомендации», 14 рубрика (мейджор / коллекция / что отслеживают), 16 «Радар», 18 вечернее чтение,
+ *  вс 20 «Итоги недели», 21 страховка (если за день вышло меньше 5 постов). У каждого слота — цепочка запасных видов постов (KIND_CHAIN). */
+export type Slot = 'pulse' | 'ideas' | 'rubric' | 'radar' | 'evening' | 'weekly' | 'backup';
 /** weekday: 0 = воскресенье (по Варшаве); без него — каждый день. */
-export const SLOTS: { slot: Slot; hour: number; weekday?: number }[] = [
-  { slot: 'ideas', hour: 10 }, { slot: 'market', hour: 11 }, { slot: 'rubric', hour: 13 }, { slot: 'trends', hour: 15 }, { slot: 'weekly', hour: 19, weekday: 0 }, { slot: 'cases', hour: 20 },
+export const SLOTS: { slot: Slot; hour: number; until: number; weekday?: number }[] = [
+  { slot: 'pulse', hour: 10, until: 12 }, { slot: 'ideas', hour: 12, until: 14 }, { slot: 'rubric', hour: 14, until: 16 }, { slot: 'radar', hour: 16, until: 18 },
+  { slot: 'evening', hour: 18, until: 21 }, { slot: 'weekly', hour: 20, until: 21, weekday: 0 }, { slot: 'backup', hour: 21, until: 22 },
 ];
-export const ALL_SLOTS: Slot[] = ['ideas', 'market', 'rubric', 'trends', 'cases', 'weekly'];
+export const ALL_SLOTS: Slot[] = ['pulse', 'ideas', 'rubric', 'radar', 'evening', 'weekly', 'backup'];
+/** Сколько постов в день — цель (страховка в 21:00 добирает до неё). */
+export const DAY_TARGET = 5;
+/** Табло мейджора — до 16.12 (финал 13.12, потом пока двигаются цены). */
+export const MAJOR_BOARD_UNTIL = '2026-12-16';
+export function kindChain(slot: Slot, now: number): Kind[] {
+  const wd = warsawWeekday(now), today = warsawDate(now), odd = Number(today.slice(8, 10)) % 2 === 1;
+  switch (slot) {
+    case 'pulse': return ['pulse', 'marketday', 'marketweek', 'guide'];
+    case 'ideas': return ['ideas', 'spread', 'guide'];
+    case 'rubric': return today <= MAJOR_BOARD_UNTIL ? ['major', 'majorsites', 'collection', 'story'] : wd === 6 ? ['tracked', 'collection', 'story'] : ['collection', 'story'];
+    case 'radar': return ['radar', 'trends', 'spread', 'collection', 'guide'];
+    case 'evening': return odd ? ['story', 'guide', 'collection'] : ['guide', 'story', 'collection'];
+    case 'weekly': return ['weekly'];
+    case 'backup': return ['collection', 'guide', 'story', 'spread', 'marketday', 'pulse'];
+  }
+}
 
 const fmt = (k: number | null) => formatUah(k);
 
@@ -78,14 +99,14 @@ export function botButton(botUsername: string | null, text = '🤖 Все рек
 }
 
 /** Текст поста для слота или null, если показать нечего. Чистая функция — проверяется тестами. */
-export function buildPost(slot: Slot, entries: ScanEntry[], fx: Map<Currency, FxRate>, now: number): string | null {
+export function buildPost(slot: 'ideas' | 'trends' | 'cases', entries: ScanEntry[], fx: Map<Currency, FxRate>, now: number): string | null {
   return buildPostLead(slot, entries, fx, now)?.text ?? null;
 }
 
 /** То же + lead: главный предмет поста (его картинка пойдёт превью над текстом). */
 /** Строка карточки: название, изменение в б.п., цена в копейках (для картинки поста). */
 export interface CardRow { name: string; bp: number; kop: number | null }
-export function buildPostLead(slot: Slot, entries: ScanEntry[], fx: Map<Currency, FxRate>, now: number): { text: string; lead: string | null; up?: CardRow[]; down?: CardRow[] } | null {
+export function buildPostLead(slot: 'ideas' | 'trends' | 'cases', entries: ScanEntry[], fx: Map<Currency, FxRate>, now: number): { text: string; lead: string | null; up?: CardRow[]; down?: CardRow[] } | null {
   if (slot === 'ideas') {
     const { deals } = buildRecs(entries, fx, { minProfitKop: 2000, minRoiBp: 800, depositFeeBp: 0, withdrawFeeBp: 0, minHeldSec: HELD_SEC });
     const top = deals.slice(0, 3);
@@ -149,13 +170,13 @@ export function dueSlot(now: number, done: Partial<Record<Slot, string | null>>)
   const h = warsawHour(now), today = warsawDate(now), wd = warsawWeekday(now);
   for (const s of [...SLOTS].reverse()) {
     if (s.weekday !== undefined && s.weekday !== wd) continue;
-    if (h >= s.hour && h < s.hour + 3 && done[s.slot] !== today) return s.slot;
+    if (h >= s.hour && h < s.until && done[s.slot] !== today) return s.slot;
   }
   return null;
 }
 
-/** meta — что записать в базу после публикации (очередь рубрик). */
-export interface ChannelPost { text: string; image: string | null; card: PostCard | null; meta?: [string, string][] }
+/** meta — что записать в базу после публикации (очередь рубрик). kind — вид поста (за день каждый вид — один раз). */
+export interface ChannelPost { text: string; image: string | null; card: PostCard | null; meta?: [string, string][]; kind?: Kind }
 
 
 /** Собирает текст поста для слота из базы (общий для расписания, предпросмотра и «Опубликовать сейчас»). */
@@ -163,12 +184,43 @@ export async function composePost(d: D1Database, slot: Slot, now: number): Promi
   return (await composeChannelPost(d, slot, now))?.text ?? null;
 }
 
-/** Пост + картинка главного предмета (превью над текстом). Нет картинки — пост выходит обычным текстом. */
-export async function composeChannelPost(d: D1Database, slot: Slot, now: number): Promise<ChannelPost | null> {
-  const [scan, fx] = await Promise.all([loadScan(d), loadLatestFx(d)]);
-  const fresh = scan && now - scan.fetchedAt < 6 * 3600 ? scan.entries : null;
+/** Какие виды постов уже выходили сегодня (по Варшаве). */
+export async function kindsToday(d: D1Database, now: number): Promise<Kind[]> {
+  try { const v = JSON.parse((await getMeta(d, 'channel_kinds')) ?? '{}') as { day?: string; kinds?: Kind[] }; return v.day === warsawDate(now) && Array.isArray(v.kinds) ? v.kinds : []; } catch { return []; }
+}
+export const kindsStmt = (d: D1Database, now: number, kinds: Kind[]) => setMetaStmt(d, 'channel_kinds', JSON.stringify({ day: warsawDate(now), kinds }));
+
+/** Пост для слота: первый вид из цепочки, у которого есть свежие данные, прошедший проверку и не выходивший сегодня.
+ *  reject — куда сообщить о забракованном посте (вид и причины). */
+export async function composeChannelPost(d: D1Database, slot: Slot, now: number, opts: { reject?: (kind: Kind, why: string[]) => void; ignoreToday?: boolean } = {}): Promise<ChannelPost | null> {
+  const used = opts.ignoreToday ? [] : await kindsToday(d, now);
+  const heads = new Set((await d.prepare('SELECT head FROM channel_posts WHERE at >= ?').bind(now - 7 * 86400).all<{ head: string }>()).results.map((r) => r.head));
+  const cache: ComposeCache = {};
+  for (const kind of kindChain(slot, now)) {
+    if (used.includes(kind)) continue;
+    const p = await composeKind(d, kind, now, cache);
+    if (!p) continue;
+    const why = lintPost(p.text, !!(p.card || p.image));
+    const head = p.text.replace(/<[^>]+>/g, '').split('\n')[0]!.slice(0, 120);
+    if (heads.has(head) && kind !== 'guide' && kind !== 'story') why.push('такой заголовок уже был за 7 дней');
+    if (why.length) { opts.reject?.(kind, why); continue; }
+    return { ...p, kind };
+  }
+  return null;
+}
+
+/** Пост одного вида (или null, если для него нет свежих данных). */
+/** Общий кэш на одну сборку поста: цепочка пробует несколько видов, данные читаются из D1 один раз. */
+export interface ComposeCache { scan?: Promise<ScanEntry[] | null>; fx?: Promise<Map<Currency, FxRate>>; recent?: Promise<string[]>; pack?: Promise<ChPack | null>; idx?: Promise<IdxRow[]> }
+export async function composeKind(d: D1Database, kind: Kind, now: number, cache: ComposeCache = {}): Promise<ChannelPost | null> {
+  // Сканирование и курсы нужны только «Рекомендациям», «Растут в цене», мейджору (Steam) и рубрикам — остальным не читаем.
+  const NEED_SCAN = kind === 'ideas' || kind === 'trends' || kind === 'major' || kind === 'story' || kind === 'tracked';
+  cache.scan ??= NEED_SCAN ? loadScan(d).then((sc) => (sc && now - sc.fetchedAt < 6 * 3600 ? sc.entries : null)) : undefined;
+  const fresh = cache.scan ? await cache.scan : null;
+  const fxP = (): Promise<Map<Currency, FxRate>> => (cache.fx ??= loadLatestFx(d));
+  const todayUtc = new Date(now * 1000).toISOString().slice(0, 10);
   // Картинка-карточка (рисует сборщик): суммы в долларах, картинки предметов — из каталога.
-  const finish = async (text: string | null, lead: string | null, card: Omit<PostCard, 'id' | 'slot' | 'date'> | null): Promise<ChannelPost | null> => {
+  const finish = async (text: string | null, lead: string | null, card: Omit<PostCard, 'id' | 'slot' | 'date'> | null, meta?: [string, string][]): Promise<ChannelPost | null> => {
     if (!text) return null;
     const image = lead ? await itemImage(d, lead, fresh) : null;
     let full: PostCard | null = null;
@@ -177,72 +229,93 @@ export async function composeChannelPost(d: D1Database, slot: Slot, now: number)
       const imgs = await imagesByName(d, names, fresh);
       const withImg = <T extends { name: string }>(xs?: T[]) => xs?.map((x) => ({ ...x, img: imgs.get(x.name) ?? null }));
       const usd = curFor('USD', await loadRates(d));
-      full = JSON.parse(renderMoney(JSON.stringify({ ...card, id: `${slot}-${warsawDate(now)}`, slot, date: ruDate(now), deals: withImg(card.deals), up: withImg(card.up), down: withImg(card.down) }), usd)) as PostCard;
+      full = JSON.parse(renderMoney(JSON.stringify({ ...card, id: `${kind}-${warsawDate(now)}`, slot: kind, date: ruDate(now), deals: withImg(card.deals), up: withImg(card.up), down: withImg(card.down) }), usd)) as PostCard;
     }
-    return { text, image, card: full };
+    return { text, image, card: full, meta };
   };
-  if (slot === 'market') {
-    // «Рынок за неделю» (медианы архива цен площадок от сборщика): только при заметном движении или в воскресенье.
-    let w: MarketWeek | null = null;
-    try { w = parseMarketWeek(JSON.parse((await getMeta(d, 'market_week')) ?? 'null') ?? {}); } catch { w = null; }
-    if (!marketDue(w, new Date(now * 1000).toISOString().slice(0, 10), warsawWeekday(now) === 0, Number(await getMeta(d, 'market_last_post')) || 0, now)) return null;
-    return { text: marketPost(w!, now), image: null, card: null, meta: [['market_last_post', String(now)]] };
+  const fromDraft = async (x: Draft | null): Promise<ChannelPost | null> => (x ? finish(x.text, x.lead, x.card as Omit<PostCard, 'id' | 'slot' | 'date'> | null, x.meta) : null);
+  const recentP = (): Promise<string[]> => (cache.recent ??= getMeta(d, 'channel_recent_items').then(jsonList));
+  const pack = (): Promise<ChPack | null> => (cache.pack ??= getMeta(d, 'channel_pack').then((v) => { try { const p = JSON.parse(v ?? 'null') as ChPack | null; return packFresh(p, now) ? p : null; } catch { return null; } }));
+  const idx = (): Promise<IdxRow[]> => (cache.idx ??= d.prepare('SELECT cat, day, value_milli, incomplete FROM index_points WHERE day >= ?').bind(new Date((now - 12 * 86400) * 1000).toISOString().slice(0, 10)).all<IdxRow>().then((r) => r.results));
+  switch (kind) {
+    case 'pulse': return fromDraft(pulsePost(await idx(), todayUtc));
+    case 'marketday': {
+      let raw: (Record<string, unknown> & { at?: number }) | null = null;
+      try { raw = JSON.parse((await getMeta(d, 'market_day')) ?? 'null'); } catch { raw = null; }
+      const w = raw ? parseMarketWeek(raw) : null;
+      return fromDraft(marketDayDraft(w, Number(raw?.at) || 0, now));
+    }
+    case 'marketweek': {
+      // «Рынок за неделю» (медианы архива цен площадок от сборщика): данные не старше 2 суток; в пост — даже если рынок спокоен.
+      let w: MarketWeek | null = null;
+      try { w = parseMarketWeek(JSON.parse((await getMeta(d, 'market_week')) ?? 'null') ?? {}); } catch { w = null; }
+      if (!w || (Date.parse(todayUtc) - Date.parse(w.to)) / 86400000 > 2) return null;
+      return { text: marketPost(w, now), image: null, card: null, meta: [['market_last_post', String(now)]] };
+    }
+    case 'major': {
+      const obj = <T>(raw: string | null): T => { try { const v = JSON.parse(raw ?? '{}'); return v && typeof v === 'object' ? v : ({} as T); } catch { return {} as T; } };
+      const fx = await fxP();
+      const m = await composeMajor(d, fx, now, warsawDate(now), obj<BaseMap>(await getMeta(d, 'major_base')), obj<Record<string, number>>(await getMeta(d, 'major_last')), obj<PoMap>(await getMeta(d, 'major_po')));
+      return m ? { text: m.text, image: await itemImage(d, m.lead, fresh), card: null, meta: m.meta } : null;
+    }
+    case 'majorsites': {
+      const p = await pack(); if (!p) return null;
+      return fromDraft(majorSitesPost(p, await imagesByName(d, p.major.items.map((x) => x.name), fresh), dm(p.day)));
+    }
+    case 'spread': {
+      const p = await pack(); if (!p) return null;
+      return fromDraft(spreadPost(p, await recentP(), await imagesByName(d, p.spread.map((x) => x.name), fresh)));
+    }
+    case 'collection': {
+      const p = await pack(); if (!p) return null;
+      const i = Number(await getMeta(d, 'coll_idx')) || 0;
+      const c = p.colls.length ? p.colls[i % p.colls.length]! : null;
+      return fromDraft(collectionPost(p, i, await imagesByName(d, c ? [...c.top, c.low].map((t) => t.name) : [], fresh)));
+    }
+    case 'radar': {
+      const rows = (await d.prepare('SELECT day, item, change_bp, confirmed, markets, price_cents, med_cents FROM anomaly_events WHERE day >= ? AND confirmed = 1 ORDER BY ABS(change_bp) DESC LIMIT 30')
+        .bind(new Date((now - 86400) * 1000).toISOString().slice(0, 10)).all<AnomRow>()).results;
+      return fromDraft(radarPost(rows, todayUtc, await recentP(), await imagesByName(d, rows.map((r) => r.item), fresh)));
+    }
+    case 'guide': return fromDraft(guidePost(Number(await getMeta(d, 'guide_idx')) || 0));
+    case 'story': return composeRubric(d, 'story', fresh, await fxP(), now);
+    case 'tracked': {
+      const p = await composeRubric(d, 'tracked', fresh, await fxP(), now);
+      return p && !p.card ? p : null; // нет данных — composeRubric вернул историю; историю выпускает свой вид
+    }
+    case 'weekly': {
+      const week = (await d.prepare('SELECT name, outcome, profit_kop_24 FROM idea_log WHERE checked_at >= ? AND checked_at >= created_at + ?').bind(now - 7 * 86400, CHECK_AFTER - 4 * 3600).all<WeekIdea>()).results;
+      const u = await d.prepare('SELECT COUNT(*) AS n, SUM(created_at >= ?) AS w FROM users').bind(now - 7 * 86400).first<{ n: number; w: number | null }>();
+      return fromDraft(weeklyDraft(await idx(), todayUtc, week, { total: u?.n ?? 0, week: u?.w ?? 0 }, formatSignedUah));
+    }
+    case 'ideas': {
+      const today = await ensureTodayIdeas(d, fresh, await fxP(), now);
+      // Итог — по идеям недельной давности: раньше купленное не продать (блокировка 7 дней).
+      // Старые итоги «через сутки» (до перехода на 7 дней) не показываем как недельные.
+      const yesterday = (await d.prepare('SELECT * FROM idea_log WHERE day = ? AND (checked_at IS NULL OR checked_at >= created_at + ?)').bind(warsawDate(now - 7 * 86400), CHECK_AFTER - 4 * 3600).all<IdeaRow>()).results;
+      const checked = yesterday.filter((r) => r.outcome === 'plus' || r.outcome === 'minus');
+      const bestY = [...checked].sort((a, b) => (b.profit_kop_24 ?? 0) - (a.profit_kop_24 ?? 0))[0];
+      const card = today.length ? {
+        title: 'Рекомендации дня',
+        deals: today.slice(0, 4).map((r) => ({ name: r.name, buy: MARKETS[r.buy_at].name, buyPrice: formatUah(r.pay_kop), sell: MARKETS[r.sell_at].name, sellPrice: formatUah(r.sell_kop), profit: formatSignedUah(r.profit_kop), roi: pct(r.roi_bp) })),
+        note: checked.length ? `Неделю назад: ${checked.filter((r) => r.outcome === 'plus').length} из ${checked.length} рекомендаций в плюсе` : null,
+      } : null;
+      return finish(ideasPost(today, yesterday, now), today[0]?.name ?? bestY?.name ?? null, card);
+    }
+    case 'trends': {
+      const row = (r: CardRow) => ({ name: r.name, pct: pct(r.bp), upward: r.bp >= 0, price: r.kop ? formatUah(r.kop) : null });
+      const p = fresh ? buildPostLead('trends', fresh, await fxP(), now) : null;
+      return finish(p?.text ?? null, p?.lead ?? null, p ? { title: 'Растут в цене', subtitle: 'неделя к месяцу', up: p.up?.map(row) } : null);
+    }
+    default: return null;
   }
-  if (slot === 'rubric') {
-    // «Табло мейджора» — каждый день, пока идёт мейджор (и после финала — пока цены двигаются); нет данных — обычная рубрика.
-    const obj = <T>(raw: string | null): T => { try { const v = JSON.parse(raw ?? '{}'); return v && typeof v === 'object' ? v : ({} as T); } catch { return {} as T; } };
-    const m = await composeMajor(d, fx, now, warsawDate(now), obj<BaseMap>(await getMeta(d, 'major_base')), obj<Record<string, number>>(await getMeta(d, 'major_last')), obj<PoMap>(await getMeta(d, 'major_po')));
-    if (m) return { text: m.text, image: await itemImage(d, m.lead, fresh), card: null, meta: m.meta };
-    return composeRubric(d, rubricFor(warsawWeekday(now)), fresh, fx, now);
-  }
-  const row = (r: CardRow) => ({ name: r.name, pct: pct(r.bp), upward: r.bp >= 0, price: r.kop ? formatUah(r.kop) : null });
-  if (slot === 'ideas') {
-    const today = await ensureTodayIdeas(d, fresh, fx, now);
-    // Итог — по идеям недельной давности: раньше купленное не продать (блокировка 7 дней).
-    // Старые итоги «через сутки» (до перехода на 7 дней) не показываем как недельные.
-    const yesterday = (await d.prepare('SELECT * FROM idea_log WHERE day = ? AND (checked_at IS NULL OR checked_at >= created_at + ?)').bind(warsawDate(now - 7 * 86400), CHECK_AFTER - 4 * 3600).all<IdeaRow>()).results;
-    const checked = yesterday.filter((r) => r.outcome === 'plus' || r.outcome === 'minus');
-    const bestY = [...checked].sort((a, b) => (b.profit_kop_24 ?? 0) - (a.profit_kop_24 ?? 0))[0];
-    const card = today.length ? {
-      title: 'Рекомендации дня',
-      deals: today.slice(0, 4).map((r) => ({ name: r.name, buy: MARKETS[r.buy_at].name, buyPrice: formatUah(r.pay_kop), sell: MARKETS[r.sell_at].name, sellPrice: formatUah(r.sell_kop), profit: formatSignedUah(r.profit_kop), roi: pct(r.roi_bp) })),
-      note: checked.length ? `Неделю назад: ${checked.filter((r) => r.outcome === 'plus').length} из ${checked.length} рекомендаций в плюсе` : null,
-    } : null;
-    return finish(ideasPost(today, yesterday, now), today[0]?.name ?? bestY?.name ?? null, card);
-  }
-  if (slot === 'trends') {
-    const p = fresh ? buildPostLead('trends', fresh, fx, now) : null;
-    return finish(p?.text ?? null, p?.lead ?? null, p ? { title: 'Растут в цене', subtitle: 'неделя к месяцу', up: p.up?.map(row) } : null);
-  }
-  const cases = await caseStats(d);
-  // «Кейсы» приостановлены 28.11.2026: «за сутки к средней за месяц» считалось по файлу средних CSGO Trader (средняя за месяц завышена → ложные «обвалы» −35…−38%).
-  if (slot === 'cases' && CASES_PAUSED) return null;
-  if (slot === 'cases') {
-    const entries: ScanEntry[] = cases.length ? cases.map((c) => ({ name: c.name, offers: [], s7: null, s30: null, steam: null, sa: { d1: c.d1, d7: c.d7, d30: c.d30, d90: null } })) : fresh ?? [];
-    const p = buildPostLead('cases', entries, fx, now);
-    return finish(p?.text ?? null, p?.lead ?? null, p ? { title: 'Кейсы Steam', subtitle: 'сутки к месяцу', up: p.up?.map(row), down: p.down?.map(row) } : null);
-  }
-  // Итоги недели: идеи, которые проверены за эту неделю (им как раз исполнилось 7 дней).
-  const week = (await d.prepare('SELECT * FROM idea_log WHERE checked_at >= ? AND checked_at >= created_at + ?').bind(now - 7 * 86400, CHECK_AFTER - 4 * 3600).all<IdeaRow>()).results;
-  const u = await d.prepare('SELECT COUNT(*) AS n, SUM(created_at >= ?) AS w FROM users').bind(now - 7 * 86400).first<{ n: number; w: number | null }>();
-  const ch = cases.filter((c) => c.d7 && c.d30).map((c) => ({ name: c.name, bp: Math.trunc(((c.d7! - c.d30!) * 10000) / c.d30!), kop: null }));
-  const leader = [...ch].sort((a, b) => b.bp - a.bp)[0];
-  const checked = week.filter((r) => r.outcome === 'plus' || r.outcome === 'minus');
-  const card = ch.length >= 5 ? {
-    title: 'Итоги недели', subtitle: 'неделя к месяцу',
-    big: pct(Math.round(ch.reduce((s, x) => s + x.bp, 0) / ch.length)), bigLabel: 'индекс кейсов Steam',
-    up: [...ch].sort((a, b) => b.bp - a.bp).filter((x) => x.bp > 0).slice(0, 3).map(row),
-    down: [...ch].sort((a, b) => a.bp - b.bp).filter((x) => x.bp < 0).slice(0, 3).map(row),
-    note: checked.length ? `Рекомендации бота: ${checked.filter((r) => r.outcome === 'plus').length} из ${checked.length} в плюсе через 7 дней` : null,
-  } : null;
-  return finish(weeklyPost(cases, week, { total: u?.n ?? 0, week: u?.w ?? 0 }, now), leader?.name ?? null, card);
 }
 
 export const CASES_PAUSED = true;
 
 /** Данные для картинки поста (рисует сборщик). Все суммы уже строками в долларах. */
 export interface PostCard {
-  id: string; slot: Slot | 'caseev' | 'news' | 'story'; date: string; title: string; subtitle?: string; note?: string | null; big?: string; bigLabel?: string;
+  id: string; slot: string; date: string; layout?: 'board' | 'quote'; items?: { name: string; img?: string | null; sub?: string; pill?: string; upward?: boolean }[]; title: string; subtitle?: string; note?: string | null; big?: string; bigLabel?: string;
   img?: string | null; backPct?: number; lines?: { k: string; v: string }[]; bullets?: string[]; quote?: string;
   deals?: { name: string; img?: string | null; buy: string; buyPrice: string; sell: string; sellPrice: string; profit: string; roi: string }[];
   up?: { name: string; img?: string | null; pct: string; upward: boolean; price: string | null }[];
@@ -276,7 +349,7 @@ export async function caseStats(d: D1Database): Promise<CaseStat[]> {
 const jsonList = (v: string | null): string[] => { try { const x = JSON.parse(v ?? '[]'); return Array.isArray(x) ? x.filter((s) => typeof s === 'string') : []; } catch { return []; } };
 
 /** Карточка для картинки (рисует сборщик): id по дню, суммы-метки переводятся в доллары. */
-export async function buildCard(d: D1Database, now: number, slot: 'caseev' | 'news' | 'story', fields: Omit<PostCard, 'id' | 'slot' | 'date'>): Promise<PostCard> {
+export async function buildCard(d: D1Database, now: number, slot: string, fields: Omit<PostCard, 'id' | 'slot' | 'date'>): Promise<PostCard> {
   const usd = curFor('USD', await loadRates(d));
   return JSON.parse(renderMoney(JSON.stringify({ ...fields, id: `${slot}-${warsawDate(now)}`, slot, date: ruDate(now) }), usd)) as PostCard;
 }

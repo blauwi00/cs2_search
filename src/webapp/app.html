@@ -600,8 +600,13 @@ function loading(n) { var s = ''; for (var i = 0; i < (n || 4); i++) s += '<div 
 function fail(e) { view.innerHTML = '<div class="empty"><div class="e">⚠️</div>' + esc(errText(e)) + '<br><br><button class="btn sec2" id="retry">Повторить</button></div>'; $('#retry').onclick = function () { go(state.tab); }; }
 
 // ---------- Шторка ----------
-var sheetStack = 0;
+var sheetStack = 0, sheetRevision = 0;
+function sheetResponse(selector) {
+  var el = $(selector), revision = sheetRevision;
+  return function () { return sheetStack && revision === sheetRevision && $(selector) === el ? el : null; };
+}
 function sheet(html) {
+  sheetRevision++;
   $('#sc').innerHTML = html; $('#sheet').scrollTop = 0;
   if (THEME === 'gold') pairButtons($('#sc'));
   $('#sheet').classList.add('on'); $('#sbg').classList.add('on'); sheetStack = 1;
@@ -618,6 +623,7 @@ function pairButtons(root) {
   flush();
 }
 function closeSheet() {
+  sheetRevision++;
   $('#sheet').classList.remove('on'); $('#sbg').classList.remove('on'); sheetStack = 0;
   if (tg && tg.BackButton) tg.BackButton.hide();
   var f = window._onSheetClose; window._onSheetClose = null; if (f) f();
@@ -1126,9 +1132,9 @@ function deals() {
       h += '<div class="empty"><div class="e">⏳</div>Рынок ещё не проверен.<br>Бот проверяет цены каждые 10 минут — загляни чуть позже.</div>';
     } else {
       state.cache.recsAt = r.fetchedAt;
-      h += '<div class="mut" style="font-size:13px;margin:0 2px 6px">Проверено ' + ago(r.fetchedAt) + ' · 5 площадок · комиссии учтены · <a id="r-how" style="color:var(--link)">как это работает?</a>' + (r.stale && state.isAdmin ? ' ⚠️ данные устарели' : '') + '</div>';
+      h += '<div class="mut" style="font-size:13px;margin:0 2px 6px">Проверено ' + ago(r.fetchedAt) + ' · 5 площадок · комиссии учтены · <a id="r-how" style="color:var(--link)">как это работает?</a>' + (r.stale ? ' ⚠️ данные устарели' : '') + '</div>';
       h += '<div class="sec">Купить и продать дороже</div>';
-      h += r.deals.length ? r.deals.map(recCard).join('') : '<div class="card mut" style="font-size:14px">Сейчас нет вариантов, где после всех комиссий остаётся прибыль.</div>';
+      h += r.deals.length ? r.deals.map(recCard).join('') : '<div class="card mut" style="font-size:14px">' + (r.stale ? 'Свежих рекомендаций пока нет. Можно проверить цену конкретного скина во вкладке «Цены».' : 'Сейчас нет вариантов, где после всех комиссий остаётся прибыль.') + '</div>';
       // Галочка «под баланс Steam»: дорогие покупки в Steam не теряем — показываем по нажатию.
       var hid = r.hidden || [];
       if (hid.length) h += '<div id="r-hid"><div class="row" id="r-hid-b"><div class="ic">💳</div><div class="m"><div class="n">Ещё ' + hid.length + ' ' + (hid.length === 1 ? 'идея' : hid.length < 5 ? 'идеи' : 'идей') + ' дороже баланса</div><div class="d">Показать</div></div><div class="mut">›</div></div></div>';
@@ -1222,7 +1228,8 @@ function splitName(n) {
 }
 function openByName(name) {
   sheet('<div class="skel"></div><div class="skel" style="height:180px"></div>');
-  api('item-id?name=' + encodeURIComponent(name)).then(function (r) { itemSheet(r.id); }).catch(function (e) { closeSheet(); toast(e.message); });
+  var current = sheetResponse('#sc');
+  api('item-id?name=' + encodeURIComponent(name)).then(function (r) { if (current()) itemSheet(r.id); }).catch(function (e) { if (current()) { closeSheet(); toast(e.message); } });
 }
 function market() {
   loading(4);
@@ -1235,7 +1242,7 @@ function market() {
     h += list.length ? list.map(function (x) {
       var now = x.steamLowKop != null ? x.steamLowKop : x.steamAvgKop, goal;
       if (!x.targetKop) goal = '<span class="mut">задать цель ›</span>';
-      else if (now != null && now <= x.targetKop) goal = '<span class="pos">✅ цель ' + uahShort(x.targetKop) + ' достигнута</span>';
+      else if (now != null && now <= x.targetKop) goal = '<span class="pos">' + (x.steamProvider ? '≈ цена достигла цели ' + uahShort(x.targetKop) : '✅ цель ' + uahShort(x.targetKop) + ' достигнута') + '</span>';
       else goal = '🎯 ' + uahShort(x.targetKop) + (now != null ? ' · осталось −' + Math.max(1, Math.round((now - x.targetKop) * 100 / now)) + '%' : '');
       // Полоска: насколько цена уже приблизилась к цели (цель / цена сейчас).
       var bar = x.targetKop && now != null && now > x.targetKop ? '<div class="tbar"><i style="--p:' + Math.max(0.05, Math.min(1, x.targetKop / now)).toFixed(3) + '"></i></div>' : '';
@@ -1287,21 +1294,28 @@ function howOften(n) {
   sheet(h);
 }
 function bindSearch(input, out, onPick, mark) {
-  var timer;
+  var timer, seq = 0;
   input.oninput = function () {
     clearTimeout(timer);
-    var q = input.value.trim();
+    var q = input.value.trim(), revision = ++seq;
+    var current = function () { return revision === seq && input.value.trim() === q; };
+    out.innerHTML = '';
     if (q.length < 2) { out.innerHTML = ''; return; }
     timer = setTimeout(function () {
       api('search?q=' + encodeURIComponent(q)).then(function (r) {
+        if (!current()) return;
         if (!r.results.length) { out.innerHTML = '<div class="card mut">' + (r.catalog.count ? 'Ничего не найдено. Попробуй иначе: «ак азимов», «керамбит», «AWP Asiimov».' : 'Поиск ещё готовится — попробуй через несколько минут.') + '</div>'; return; }
         out.innerHTML = '<div class="card" style="padding:4px 0">' + r.results.map(function (n, i) {
           return '<div class="kv" style="padding:8px 14px;cursor:pointer;align-items:center" data-pick="' + i + '"><span style="display:flex;align-items:center;gap:10px;min-width:0">' + pic((r.images || {})[n], ICON[guessCat(n)] || '🎲') + '<span>' + esc(n) + '</span></span><span class="v" style="color:var(--link)">' + (mark || '') + '</span></div>';
         }).join('') + '</div>';
         Array.prototype.forEach.call(out.querySelectorAll('[data-pick]'), function (el) {
-          el.onclick = function () { var n = r.results[+el.getAttribute('data-pick')]; input.value = ''; out.innerHTML = ''; onPick(n); };
+          el.onclick = function () {
+            if (!current()) return;
+            var n = r.results[+el.getAttribute('data-pick')]; input.value = ''; out.innerHTML = '';
+            input.dispatchEvent(new Event('input')); onPick(n);
+          };
         });
-      }).catch(function (e) { out.innerHTML = '<div class="card neg">' + esc(errText(e)) + '</div>'; });
+      }).catch(function (e) { if (current()) out.innerHTML = '<div class="card neg">' + esc(errText(e)) + '</div>'; });
     }, 250);
   };
 }
@@ -1370,19 +1384,22 @@ function bindChartGestures(el) {
 }
 // Под названием скина — график и цены на площадках (в любом окне скина, без кнопок).
 function inlineChart(name) {
+  var current = sheetResponse('#icbox');
   api('item/name?n=' + encodeURIComponent(name) + '&days=90').then(function (r) {
-    var box = $('#icbox'); if (!box) return;
+    var box = current(); if (!box) return;
     var now = Math.floor(Date.now() / 1000);
     CH = { series: r.series || {}, avg: r.avg7Kop || null, now: now, to: now, from: now - 30 * 86400, raf: 0 };
     box.innerHTML = '<div id="icplot" style="touch-action:none;-webkit-user-select:none;user-select:none"></div>' +
       '<div class="note">Двумя пальцами — приблизить, пальцем — листать, двойной тап — сброс. Steam и Skinport — история с момента запуска; остальные площадки и средняя продаж Steam — по одной точке в сутки' + (r.sitesSince ? ', копятся с ' + r.sitesSince.slice(8) + '.' + r.sitesSince.slice(5, 7) : ', с этого вечера') + '.</div>';
     chartDraw(); bindChartGestures($('#icplot'));
-  }).catch(function () { var b2 = $('#icbox'); if (b2) b2.innerHTML = '<div class="note">График не загрузился.</div>'; });
+  }).catch(function () { var b2 = current(); if (b2) b2.innerHTML = '<div class="note">График не загрузился.</div>'; });
 }
 function itemSheet(id, days) {
   days = days || 7;
   sheet('<div class="skel"></div><div class="skel" style="height:180px"></div><div class="skel"></div>');
+  var current = sheetResponse('#sc');
   api('item/' + id + '?days=' + days).then(function (r) {
+    if (!current()) return;
     var q = r.quotes, it = r.item;
     var h = (it.img ? '<img class="hero-img" src="' + esc(it.img) + '" alt="">' : '') + '<h2>' + esc(it.name) + '</h2><div class="sub">' + (ICON[it.category] || '') + ' ' + esc(it.categoryRu) + (it.stattrak ? ' · StatTrak™' : '') + (it.souvenir ? ' · Souvenir' : '') + '</div>';
     h += skinTop();
@@ -1427,7 +1444,7 @@ function itemSheet(id, days) {
       };
       $('#i-del').onclick = function () { api('watch/' + r.watchId, { method: 'DELETE' }).then(function () { haptic('ok'); toast('Убрано из наблюдения'); closeSheet(); if (state.tab === 'market') market(); }); };
     } else $('#i-add').onclick = function () { api('watch', { method: 'POST', body: { name: it.name } }).then(function () { haptic('ok'); toast('Слежу — впиши цель ниже'); if (state.tab === 'market') market(); itemSheet(id, days); }).catch(function (e) { toast(e.message); }); };
-  }).catch(function (e) { $('#sc').innerHTML = '<div class="empty">⚠️ ' + esc(errText(e)) + '</div>'; });
+  }).catch(function (e) { var el = current(); if (el) el.innerHTML = '<div class="empty">⚠️ ' + esc(errText(e)) + '</div>'; });
 }
 // График цен: окно [from, to] в секундах; точки вне окна обрезаются рамкой, подписи осей пересчитываются под масштаб.
 var CHART_DEFS = [['steamLow', 'Steam объявление', '#e7b24c'], ['steamMed', 'Steam медиана', '#2fbf71'], ['skinport', 'Skinport', '#f2a93b'],
@@ -1715,8 +1732,9 @@ function valueCard(x) {
 // Цены на всех площадках (самое дешёвое объявление). Нажатие — открыть сайт.
 function pricesBoxHtml() { return '<div id="pricebox"><div class="skel"></div></div>'; }
 function loadPrices(name) {
+  var current = sheetResponse('#pricebox');
   api('prices?name=' + encodeURIComponent(name)).then(function (r) {
-    var el = $('#pricebox'); if (!el) return;
+    var el = current(); if (!el) return;
     var all = r.sites.slice();
     if (!all.length && !r.steam) {
       el.innerHTML = '<div class="sec">Цены на площадках</div><div class="card mut" style="font-size:14px">' + (r.requested ? 'Цен площадок по этому предмету пока нет. Я запросил их вне очереди: они появятся после следующего сбора.' : 'Этот предмет не найден на площадках по точному названию.') + '</div>';
@@ -1740,14 +1758,15 @@ function loadPrices(name) {
     el.innerHTML = h;
     if ($('#pcur')) $('#pcur').onclick = function (e) { e.preventDefault(); haptic(); siteCurSheet(); };
     Array.prototype.forEach.call(el.querySelectorAll('[data-url]'), function (row) { row.onclick = function () { haptic(); openLink(row.getAttribute('data-url')); }; });
-  }).catch(function () { var el = $('#pricebox'); if (el) el.innerHTML = ''; });
+  }).catch(function () { var el = current(); if (el) el.innerHTML = '<div class="note">Не удалось загрузить цены. Открой карточку ещё раз.</div>'; });
 }
 
 // Рекомендуемая цена выставления в Steam: растёт — чуть выше рынка, падает/ровно — на копейку ниже самого дешёвого.
 function sellBoxHtml() { return '<div id="sellbox"><div class="skel"></div></div>'; }
 function loadSellBox(itemId, costKop, onUse) {
+  var current = sheetResponse('#sellbox');
   api('sellprice/' + itemId + (costKop ? '?cost=' + Math.round(costKop) : '')).then(function (r) {
-    var el = $('#sellbox'); if (!el) return;
+    var el = current(); if (!el) return;
     if (!r.rec) { el.innerHTML = r.pattern ? '' : '<div class="card" style="font-size:13px"><b>💰 Сверь цену в Steam перед продажей</b><div class="mut">' + (r.status === 'no_data' ? 'Свежих цен Steam нет — рекомендацию по продаже не даю, чтобы не опираться на устаревшие котировки.' : 'Живой цены Steam сейчас нет, а средняя цена продаж может сильно отставать от рынка. Посмотри самое дешёвое объявление в Steam и поставь на копейку ниже.') + '</div>' + (r.url ? '<a class="sb-steam" style="display:inline-block;margin-top:6px;color:var(--link);cursor:pointer">🎮 Открыть в Steam</a>' : '') + '</div>'; if (r.url && el.querySelector('.sb-steam')) el.querySelector('.sb-steam').onclick = function () { haptic(); openLink(r.url); }; return; }
     var x = r.rec, col = x.mode === 'up' ? 'var(--green)' : x.mode === 'down' ? 'var(--amber)' : 'inherit';
     var h = '<div class="sec">💰 За сколько выставить в Steam</div><div class="card">';
@@ -1765,7 +1784,7 @@ function loadSellBox(itemId, costKop, onUse) {
     el.innerHTML = h;
     if (onUse && $('#sb-use')) $('#sb-use').onclick = function () { onUse(x.priceKop); };
     if ($('#sb-calc')) $('#sb-calc').onclick = function () { calcSheet(x.priceKop); };
-  }).catch(function () { var el = $('#sellbox'); if (el) el.innerHTML = ''; });
+  }).catch(function () { var el = current(); if (el) el.innerHTML = ''; });
 }
 
 // Подробности экземпляров: float, паттерн, фаза Doppler, наклейки и брелки (из открытых данных Steam).
@@ -2348,11 +2367,11 @@ function onboarding(first) {
     view.innerHTML = '<div class="ob"><div class="art">' + o.art + '</div><h2>' + o.t + '</h2><p>' + o.p + '</p><div class="pts">' +
       o.pts.map(function (x) { return '<div><span>' + x[0] + '</span><span>' + esc(x[1]) + '</span></div>'; }).join('') + '</div>' +
       (OB.length > 1 ? '<div class="dots">' + OB.map(function (_, k) { return '<i class="' + (k === i ? 'on' : '') + '"></i>'; }).join('') + '</div>' : '') +
-      (last ? '<button class="btn" id="ob-go">🔥 Смотреть идеи</button>'
+      (last ? '<button class="btn" id="ob-go">' + (first === 'deals' ? 'Смотреть идеи' : first === 'inv' ? 'Открыть мои скины' : first === 'more' ? 'Открыть меню' : first === 'rally' ? 'Открыть разгон баланса' : '🔍 Найти скин') + '</button>'
         : '<button class="btn" id="ob-next">Дальше</button><div class="skip" id="ob-skip">Пропустить</div>') + '</div>';
     haptic();
     if ($('#ob-next')) $('#ob-next').onclick = function () { i++; show(); };
-    if ($('#ob-go')) $('#ob-go').onclick = function () { done(first); };
+    if ($('#ob-go')) $('#ob-go').onclick = function () { done(first === 'home' ? 'market' : first); };
     if ($('#ob-skip')) $('#ob-skip').onclick = function () { done(first); };
   };
   // Свайп влево/вправо — как в обычных приложениях.

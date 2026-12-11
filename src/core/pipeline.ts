@@ -7,7 +7,9 @@ import type { Env } from '../env.ts';
 import { SourceError, type Quote, type Currency } from '../types/market.ts';
 import * as db from '../storage/db.ts';
 import { D1_RESERVE, type Budget } from '../storage/budget.ts';
-import { fetchSteamPriceOverview } from '../api/steam.ts';
+import { storedOpenSteam, withOpenSteam } from './open-prices.ts';
+import { LIVE_MAX_AGE_SEC } from './evidence.ts';
+import { fetchSteamPriceOverview, type OpenQuote } from '../api/steam.ts';
 import { fetchSkinportItems, fetchSkinportSales } from '../api/skinport.ts';
 import { fetchCsfloatListings } from '../api/csfloat.ts';
 import { fetchNbuRaw, parseNbu, toKop, fxAgeDays, FX_MAX_AGE_DAYS_HIGH, type FxRate } from '../currency/nbu.ts';
@@ -311,9 +313,12 @@ export async function jobEvaluate(ctx: Ctx): Promise<void> {
   const items = await db.itemsWithTarget(ctx.db, ids);
   const quotes = await db.quotesForItems(ctx.db, ids);
   const signals = await db.signalsForItems(ctx.db, ids);
+  const targetIds = items.filter(item => item.target_buy_kop).map(item => item.id);
+  const alt = await storedOpenSteam(ctx.db, targetIds, ctx.now);
   for (const item of items) {
-    if (!canD1(ctx, flags.get(item.id) === 2 ? 6 : 3)) break;
-    await evaluateLoaded(ctx, item, quotes.get(item.id) ?? [], flags.get(item.id) === 2, [db.markEvalStmt(ctx.db, item.id, 0)], signals.get(item.id) ?? new Map());
+    if (!canD1(ctx, flags.get(item.id) === 2 || item.target_buy_kop ? 6 : 3)) break;
+    await evaluateLoaded(ctx, item, quotes.get(item.id) ?? [], flags.get(item.id) === 2, [db.markEvalStmt(ctx.db, item.id, 0)], signals.get(item.id) ?? new Map(),
+      item.target_buy_kop ? { open: alt.get(item.id) } : undefined);
   }
 }
 
@@ -350,13 +355,22 @@ const prevForDecision = (p: db.SignalRow | undefined) =>
  * Все изменения состояний копятся в pending и записываются одним batch в конце.
  */
 export async function evaluateLoaded(ctx: Ctx, item: db.ItemRow, quotes: db.QuoteRow[], steamUpdated: boolean,
-  pending: D1PreparedStatement[] = [], preSignals?: Map<string, db.SignalRow>): Promise<void> {
+  pending: D1PreparedStatement[] = [], preSignals?: Map<string, db.SignalRow>, targetCheck?: { open?: OpenQuote }): Promise<void> {
   const q = (source: string, type: string) => quotes.find((x) => x.source === source && x.price_type === type) ?? null;
   const steamLow = q('steam', 'lowest_listing');
   const steamMed = q('steam', 'median_24h');
   const es = evalSettings(ctx.settings);
   const signals = preSignals ?? await db.signalsForItem(ctx.db, item.id);
 
+  if (item.target_buy_kop && (steamUpdated || targetCheck)) {
+    const pick = targetCheck?.open
+      ? withOpenSteam(quotes, item.id, targetCheck.open, (await fxMap(ctx)).get('USD') ?? null)
+        .find(r => r.source === 'steam' && r.price_type === 'lowest_listing') ?? null
+      : steamLow;
+    if (pick && pick.fetched_at <= ctx.now && ctx.now - pick.fetched_at <= LIVE_MAX_AGE_SEC) {
+      await checkSteamTargets(ctx, item, pick, signals, pending);
+    }
+  }
   if (steamUpdated && steamLow) await checkSteamEvents(ctx, item, steamLow, steamMed, es, signals, pending);
 
   if (steamLow || steamMed) {
@@ -440,7 +454,7 @@ async function sendAdmin(ctx: Ctx, kind: string, ref: string, text: string, keyb
   }
 }
 
-async function checkSteamEvents(ctx: Ctx, item: db.ItemRow, low: db.QuoteRow, med: db.QuoteRow | null, es: EvalSettings,
+async function checkSteamTargets(ctx: Ctx, item: db.ItemRow, low: db.QuoteRow,
   signals: Map<string, db.SignalRow>, pending: D1PreparedStatement[]): Promise<void> {
   const url = steamListingUrl(item.market_hash_name);
 
@@ -460,12 +474,20 @@ async function checkSteamEvents(ctx: Ctx, item: db.ItemRow, low: db.QuoteRow, me
     const d = decideNotify(notifyPolicy(ctx.settings, ctx.settings.sig_target === '1'), 'high', { spreadKop: null, buyKop: low.price_kop },
       prevForDecision(prev), await sentLastHour(ctx), warsawHour(ctx.now), ctx.now);
     if (d.send && sig.state !== 'dismissed') {
-      const m = targetMessage(item.market_hash_name, low.price_kop, target, url);
+      const openAt = low.quality === 'openskin' ? low.fetched_at : undefined;
+      const m = targetMessage(item.market_hash_name, low.price_kop, target, url, openAt);
       const who = (await watchersOf(ctx, item.id)).filter((w) => w.target === target).map((w) => w.tid);
-      await fanout(ctx, item.id, { kind: 'target', ref: String(sig.id), signalId: sig.id, priority: 'high', text: m.text, keyboard: m.keyboard }, pending, who);
+      const expiresAt = openAt === undefined ? undefined : openAt + LIVE_MAX_AGE_SEC;
+      const ref = expiresAt === undefined ? String(sig.id) : `open-skin:${sig.id}:${expiresAt}`;
+      await fanout(ctx, item.id, { kind: 'target', ref, signalId: sig.id, priority: 'high', text: m.text, keyboard: m.keyboard, expiresAt }, pending, who);
     }
   }
 
+}
+
+async function checkSteamEvents(ctx: Ctx, item: db.ItemRow, low: db.QuoteRow, med: db.QuoteRow | null, es: EvalSettings,
+  signals: Map<string, db.SignalRow>, pending: D1PreparedStatement[]): Promise<void> {
+  const url = steamListingUrl(item.market_hash_name);
   await checkInventory(ctx, item, low, med, es, signals, pending);
 
   // Резкое изменение самого дешёвого объявления Steam. Steam отдаёт цену сразу в UAH — курс не участвует.
@@ -717,9 +739,9 @@ export async function jobDailyReport(ctx: Ctx): Promise<void> {
 export const OUTBOX_PER_RUN = 40;
 export async function jobOutbox(ctx: Ctx): Promise<void> {
   const rows = (await ctx.db.prepare(
-    `SELECT id, telegram_id, kind, signal_id, text, keyboard, edit_msg_id, created_at FROM outbox
+    `SELECT id, telegram_id, kind, ref, signal_id, text, keyboard, edit_msg_id, created_at FROM outbox
      WHERE state = 'pending' AND not_before <= ? ORDER BY edit_msg_id IS NULL, kind = 'recs', not_before LIMIT ?`,
-  ).bind(ctx.now, OUTBOX_PER_RUN).all<{ id: number; telegram_id: number; kind: string; signal_id: number | null; text: string; keyboard: string | null; edit_msg_id: number | null; created_at: number }>()).results;
+  ).bind(ctx.now, OUTBOX_PER_RUN).all<{ id: number; telegram_id: number; kind: string; ref: string; signal_id: number | null; text: string; keyboard: string | null; edit_msg_id: number | null; created_at: number }>()).results;
   if (!rows.length) return;
   const tids = [...new Set(rows.map((r) => r.telegram_id))];
   const sigIds = [...new Set(rows.map((r) => r.signal_id).filter((x): x is number => x !== null))];
@@ -742,6 +764,8 @@ export async function jobOutbox(ctx: Ctx): Promise<void> {
     if (blocked.has(r.telegram_id)) { drop(r.id); continue; }
     if (r.signal_id !== null && !['confirmed', 'notified'].includes(sigState.get(r.signal_id) ?? '')) { drop(r.id); continue; }
     if (r.edit_msg_id === null) {
+      const openExpiry = r.kind === 'target' ? /^open-skin:\d+:(\d+)$/.exec(r.ref)?.[1] : undefined;
+      if (openExpiry && ctx.now > Number(openExpiry)) { drop(r.id); continue; }
       if (ctx.now - r.created_at > 12 * 3600) { drop(r.id); continue; } // устарело (например, долго ждало конца тихих часов)
       const limit = db.num(st.get(r.telegram_id)?.max_per_hour ?? '6') || 6;
       if ((count.get(r.telegram_id) ?? 0) >= limit) {

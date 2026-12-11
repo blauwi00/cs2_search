@@ -199,7 +199,11 @@ export async function removeWatch(db: D1Database, tid: number, id: number): Prom
 }
 
 export async function setWatchTarget(db: D1Database, tid: number, id: number, kop: number | null): Promise<void> {
-  await db.prepare('UPDATE watchlist SET target_buy_kop = ? WHERE telegram_id = ? AND id = ?').bind(kop, tid, id).run();
+  const update = db.prepare('UPDATE watchlist SET target_buy_kop = ? WHERE telegram_id = ? AND id = ?').bind(kop, tid, id);
+  if (kop === null) { await update.run(); return; }
+  // Existing eligible quote must be checked when a user sets a target, not only after the next price update.
+  await db.batch([update, db.prepare(`UPDATE items SET needs_eval = MAX(needs_eval, 1)
+    WHERE id = (SELECT item_id FROM watchlist WHERE id = ? AND telegram_id = ? AND active = 1)`).bind(id, tid)]);
 }
 
 export async function countActiveWatched(db: D1Database): Promise<number> {

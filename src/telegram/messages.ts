@@ -85,9 +85,13 @@ export function changeMessage(name: string, e: ChangeEvent, fromKop: number | nu
   return { text: lines.join('\n'), keyboard: [[{ text: 'Открыть Steam Market', url }]] };
 }
 
-export function targetMessage(name: string, priceKop: number, targetKop: number, url: string): { text: string; keyboard: Keyboard } {
+export function targetMessage(name: string, priceKop: number, targetKop: number, url: string, openAt?: number): { text: string; keyboard: Keyboard } {
+  const time = openAt === undefined ? null : new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Warsaw',
+    day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date(openAt * 1000));
+  const title = time ? 'ЦЕНА ДОСТИГЛА ЦЕЛИ ПО ОЦЕНКЕ' : 'ЦЕЛЕВАЯ ЦЕНА ДОСТИГНУТА';
+  const notice = time ? `\n\nЦена из OpenSkin в пересчёте из USD, снимок ${time} по Варшаве. Проверь актуальный лот и свою валюту в Steam.` : '';
   return {
-    text: `🎯 <b>ЦЕЛЕВАЯ ЦЕНА ДОСТИГНУТА</b>\n\n<b>${esc(name)}</b>\n\nСамое дешёвое объявление Steam: ${formatUah(priceKop)}\nТвоя цель: ${formatUah(targetKop)}`,
+    text: `🎯 <b>${title}</b>\n\n<b>${esc(name)}</b>\n\nСамое дешёвое объявление Steam: ${time ? '≈ ' : ''}${formatUah(priceKop)}\nТвоя цель: ${formatUah(targetKop)}${notice}`,
     keyboard: [[{ text: 'Открыть Steam Market', url }]],
   };
 }

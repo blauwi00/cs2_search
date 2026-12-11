@@ -245,21 +245,29 @@ export async function handleIngest(req: Request, env: Env, now: number, rawDb?: 
         if (typeof row?.name !== 'string' || row.name.length < 1 || row.name.length > 200) continue;
         byName.set(row.name, parseOpenPrices(row.prices, now));
       }
-      const stmts = [];
-      for (const [name, prices] of byName) {
-        if (!Object.keys(prices).length) continue;
-        // Atomic per-market freshness: even delayed batches never replace a newer valid value.
-        const newer = "CAST(json_extract(j.value, '$.at') AS INTEGER) > COALESCE(CAST(json_extract(meta.value, '$.' || j.key || '.at') AS INTEGER), 0)";
-        stmts.push(d.prepare(`INSERT INTO meta (key,value) VALUES (?, ?)
-          ON CONFLICT(key) DO UPDATE SET value=json_patch(meta.value,
-            (SELECT json_group_object(j.key, json(j.value)) FROM json_each(excluded.value) j WHERE ${newer}))
-          WHERE EXISTS (SELECT 1 FROM json_each(excluded.value) j WHERE ${newer})`).bind(OPEN_CACHE_PREFIX + name, JSON.stringify(prices)));
+      const valid = [...byName].filter(([, prices]) => Object.keys(prices).length);
+      for (let i = 0; i < valid.length; i += 75) {
+        const part = valid.slice(i, i + 75);
+        const stmts = part.map(([name, prices]) => {
+          // Replayed or delayed snapshots cannot replace newer quotes.
+          const newer = "CAST(json_extract(j.value, '$.at') AS INTEGER) > COALESCE(CAST(json_extract(meta.value, '$.' || j.key || '.at') AS INTEGER), 0)";
+          return d.prepare(`INSERT INTO meta (key,value) VALUES (?, ?)
+            ON CONFLICT(key) DO UPDATE SET value=json_patch(meta.value,
+              (SELECT json_group_object(j.key, json(j.value)) FROM json_each(excluded.value) j WHERE ${newer}))
+            WHERE EXISTS (SELECT 1 FROM json_each(excluded.value) j WHERE ${newer})`).bind(OPEN_CACHE_PREFIX + name, JSON.stringify(prices));
+        });
+        const changedSteam = part.flatMap(([name, prices]) => prices.steam ? [[name, prices.steam.at]] : []);
+        // Mark before upserting, in the same transaction, so the evaluator cannot see a flag paired with the old quote.
+        const mark = changedSteam.length ? d.prepare(`UPDATE items SET needs_eval = MAX(needs_eval, 1) WHERE id IN (
+          SELECT i.id FROM json_each(?) j JOIN items i ON i.market_hash_name = json_extract(j.value, '$[0]')
+          LEFT JOIN meta p ON p.key = ? || i.market_hash_name
+          WHERE json_extract(j.value, '$[1]') > COALESCE(json_extract(p.value, '$.steam.at'), 0)
+          AND EXISTS (SELECT 1 FROM watchlist w WHERE w.item_id = i.id AND w.active = 1 AND w.target_buy_kop IS NOT NULL))`)
+          .bind(JSON.stringify(changedSteam), OPEN_CACHE_PREFIX) : null;
+        const batch = await d.batch(mark ? [mark, ...stmts] : stmts);
+        result.stored += batch.slice(mark ? 1 : 0).reduce((sum, r) => sum + (r.meta.changes ?? 0), 0);
       }
-      for (let i = 0; i < stmts.length; i += 75) {
-        const batch = await d.batch(stmts.slice(i, i + 75));
-        result.stored += batch.reduce((sum, r) => sum + (r.meta.changes ?? 0), 0);
-      }
-      if (stmts.length) await setMetaStmt(d, 'open_prices_poll_at', String(now)).run();
+      if (valid.length) await setMetaStmt(d, 'open_prices_poll_at', String(now)).run();
     } else if (body.kind === 'skinport_items') {
       if (body.error) {
         await db.sourceFail(d, 'skinport', 'degraded', `сборщик: ${String(body.error).slice(0, 200)}`, now, 1);

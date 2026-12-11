@@ -200,3 +200,64 @@ test('Mini App displays OpenSkin Steam and cash listings with separate timestamp
   const q = await prices();
   assert.equal(q.steam?.kop, 510); assert.equal(q.steam?.provider, null);
 });
+
+test('fresh OpenSkin Steam ask can achieve a buy target with an attributed alert, never as a direct Steam quote', async () => {
+  const t = Date.parse('2026-12-11T12:00:00Z') / 1000;
+  const d = migratedDb(), e = env(d), name = 'Revolution Case';
+  const uid = ADMIN + 1;
+  await db.ensureUser(d as unknown as D1Database, uid, false, t);
+  const it = await db.upsertItem(d as unknown as D1Database, name, t);
+  await db.addWatch(d as unknown as D1Database, uid, it.id, t);
+  const w = (await db.listWatch(d as unknown as D1Database, uid))[0]!;
+  await db.storeFx(d as unknown as D1Database, [{base:'USD', rateMicro:40000000, rateDate:'2026-12-11', source:'nbu'}], t);
+  const posted = (time:number, asOf:number, ask:number) => handleIngest(post({kind:'open_prices',fetchedAt:time,items:[{name,prices:{
+    steam: { ask, currency:'USD', updated_at:new Date(asOf*1000).toISOString() },
+  }}]}), e, time);
+  const sent: Sent[] = [];
+  const { fetcher } = mockFetch([telegramRoute(sent)]);
+  const cycle = (n: number) => runCycle(e, {now:n, fetcher, force:['evaluate','outbox']});
+  const matching = () => sent.filter(x => x.method==='sendMessage' && x.body.chat_id===uid && String(x.body.text).includes(name));
+  await db.setWatchTarget(d as unknown as D1Database, uid, w.id, 600);
+  await posted(t, t - 60, .16); // above target
+  await cycle(t + 60);
+  assert.equal(matching().length, 0);
+  await posted(t + 120, t + 119 - 21600, .13); // expired
+  await cycle(t + 180);
+  assert.equal(matching().length, 0);
+  await posted(t + 240, t + 230, .13); // approx 5.20
+  await cycle(t + 300);
+  assert.equal(matching().length, 1);
+  assert.match(String(matching()[0]!.body.text), /OpenSkin/);
+  assert.match(String(matching()[0]!.body.text), /≈/);
+  await posted(t + 310, t + 230, .13);
+  await cycle(t + 360);
+  assert.equal(matching().length, 1, 'same snapshot is not resent');
+  assert.equal((await db.getQuotes(d as unknown as D1Database,it.id)).length, 0, 'not direct history or arbitrage input');
+});
+
+test('setting a target checks latest cache, prefers newer direct Steam and respects quiet hours', async () => {
+  const d = migratedDb(), e = env(d), name = 'Revolution Case';
+  const t = Date.parse('2026-12-11T00:00:00Z') / 1000; // 01:00 Warsaw; default quiet hours
+  const D = d as unknown as D1Database, uid = ADMIN+2;
+  await db.ensureUser(D, uid, false, t);
+  const it = await db.upsertItem(D, name, t);
+  await db.addWatch(D, uid, it.id, t);
+  const w = (await db.listWatch(D, uid))[0]!;
+  await db.storeFx(D,[{base:'USD',rateMicro:40000000,rateDate:'2026-12-11',source:'nbu'}],t);
+  const postAt=(time:number,payload:object)=>handleIngest(post({...payload,fetchedAt:time}),e,time);
+  await postAt(t,{kind:'open_prices',items:[{name,prices:{steam:{ask:.12,currency:'USD',updated_at:new Date((t-600)*1000).toISOString()}}}]});
+  await postAt(t,{kind:'steam',items:[{name,ok:true,body:{success:true,lowest_price:'7,00₴'}}]});
+  await db.setWatchTarget(D,uid,w.id,550);
+  const sent:Sent[]=[];
+  const {fetcher}=mockFetch([telegramRoute(sent)]);
+  // Newer direct ask is above threshold. No target signal even though older fallback is below.
+  await runCycle(e,{now:t+60,fetcher,force:['evaluate','outbox']});
+  assert.equal((d.db.prepare("SELECT COUNT(*) AS n FROM signals WHERE kind='target_price'").get() as any).n,0);
+  // Newest estimate now is below threshold, but the quiet-hours boundary is after it expires.
+  await db.setSetting(D,uid,'quiet_start','0',t);
+  await db.setSetting(D,uid,'quiet_end','9',t);
+  const newer=t+110;
+  await postAt(t+120,{kind:'open_prices',items:[{name,prices:{steam:{ask:.12,currency:'USD',updated_at:new Date(newer*1000).toISOString()}}}]});
+  await runCycle(e,{now:t+180,fetcher,force:['evaluate','outbox']});
+  assert.equal((d.db.prepare("SELECT COUNT(*) AS n FROM outbox WHERE kind='target'").get() as any).n,0);
+});

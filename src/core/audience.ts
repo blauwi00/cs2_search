@@ -31,7 +31,7 @@ const KIND_SETTING: Record<NotifyKind, keyof Settings> = { arbitrage: 'sig_arbit
 export interface Delivery {
   kind: NotifyKind; ref: string; signalId: number | null; priority: Priority;
   spreadKop?: number | null; roiBp?: number | null; buyKop?: number | null;
-  text: string; keyboard: Keyboard;
+  text: string; keyboard: Keyboard; expiresAt?: number;
 }
 
 /** Подходит ли уведомление человеку по его настройкам. null — не отправлять. Иначе — когда (с учётом тихих часов). */
@@ -45,7 +45,8 @@ export function deliverAt(s: Settings, d: Delivery, now: number): number | null 
     const maxBuy = num(s.max_buy_kop);
     if (maxBuy > 0 && d.buyKop != null && d.buyKop > maxBuy) return null;
   }
-  return nextAllowed(now, num(s.quiet_start), num(s.quiet_end));
+  const at = nextAllowed(now, num(s.quiet_start), num(s.quiet_end));
+  return d.expiresAt !== undefined && at > d.expiresAt ? null : at;
 }
 
 /** Ближайшее время вне тихих часов (по Варшаве), с точностью до минуты. */

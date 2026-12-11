@@ -25,7 +25,7 @@ import { buildRecs, hasFreshSteam, withoutStaleSteam, MARKETS, SKINPORT_MIN_FEE_
 import { loadScan } from '../storage/scan.ts';
 import { WATCH_LIMIT, LOTS_LIMIT } from '../core/audience.ts';
 import { toKop, type FxRate } from '../currency/nbu.ts';
-import { fetchOpenItem, storedOpenPrices, storedOpenSteam, withOpenSteam } from '../core/open-prices.ts';
+import { fetchOpenItem, OPEN_CACHE_PREFIX, readOpenCache, storedOpenPrices, storedOpenSteam, withOpenSteam } from '../core/open-prices.ts';
 import { steamLoginUrl, newNonce, parseSteamProfile } from '../steam_link.ts';
 import { floatNote, type AssetDetail } from '../core/inspect.ts';
 import { guessCurrency, loadRates, userCur, availableCurrencies, isCurrency, parseNbuDisplay } from '../currency/display.ts';
@@ -190,19 +190,26 @@ async function siteKopFor(d: D1Database, names: string[], usd: FxRate | null, no
   const uniq = [...new Set(names)].slice(0, 360);
   if (!uniq.length || !usd) return out;
   let srcAt: Record<string, number> = {};
-  try { srcAt = JSON.parse((await getMeta(d, 'site_src_at')) ?? '{}'); } catch { srcAt = {}; }
-  const rows = await chunkedNames(uniq, (p, ph) => d.prepare(`SELECT name, json FROM site_prices WHERE name IN (${ph}) AND updated_at >= ?`).bind(...p, now - 48 * 3600).all<{ name: string; json: string }>().then((r) => r.results));
+  try { srcAt = JSON.parse((await getMeta(d, 'site_src_at')) ?? '{}'); } catch { /* missing legacy timestamps */ }
+  const rows = await chunkedNames(uniq, p => d.prepare(`WITH wanted(name) AS (SELECT value FROM json_each(?))
+      SELECT w.name, s.json, s.updated_at, m.value AS open_json FROM wanted w
+      LEFT JOIN site_prices s ON s.name=w.name AND s.updated_at >= ?
+      LEFT JOIN meta m ON m.key=? || w.name`)
+    .bind(JSON.stringify(p), now - 48 * 3600, OPEN_CACHE_PREFIX)
+    .all<{ name: string; json: string | null; updated_at: number | null; open_json: string | null }>().then(r => r.results));
   for (const r of rows) {
-    let c: Record<string, unknown> = {};
-    try { c = JSON.parse(r.json); } catch { c = {}; }
-    const kops: number[] = [];
-    for (const [k, v] of Object.entries(c)) {
-      if (typeof v !== 'number' || SITE_PRICE_KIND[k] === 'reference' || (srcAt[k] && now - srcAt[k] > 48 * 3600)) continue;
-      const kk = toKop(v, 'USD', usd);
-      if (kk) kops.push(kk);
+    const quotes: Record<string, { cents: number; at: number }> = Object.create(null);
+    try {
+      for (const [k,v] of Object.entries(JSON.parse(r.json ?? '{}') as Record<string, unknown>)) {
+        const at = Math.min(r.updated_at ?? 0, srcAt[k] ?? r.updated_at ?? 0);
+        if (typeof v === 'number' && v > 0 && SITE_PRICE_KIND[k] !== 'reference' && now - at <= 48 * 3600) quotes[k] = { cents: v, at };
+      }
+    } catch { /* missing legacy quotes */ }
+    for (const [k,v] of Object.entries(readOpenCache(r.open_json, now))) {
+      if (k !== 'steam' && v && (!quotes[k] || v.at > quotes[k]!.at)) quotes[k] = { cents: v.cents, at: v.at };
     }
-    const m = siteMedianKop(kops);
-    if (m) out.set(r.name, m);
+    const mid = siteMedianKop(Object.values(quotes).map(q => toKop(q.cents, 'USD', usd) ?? 0));
+    if (mid) out.set(r.name, mid);
   }
   return out;
 }
@@ -553,7 +560,9 @@ async function appApi(req: Request, env: Env, now: number, tid: number, rawDb?: 
         WHERE v.telegram_id = ? LIMIT 500`).bind(tid).all<{ item_id: number; qty: number; marketable: number; tradable: number; details: string | null; name: string; category: string }>()).results : [];
       const ids = rows.map((r) => r.item_id);
       const [avgs, quotes, imgs, fxm, alerts, wallet, costs] = await Promise.all([steamAvgFor(d, ids), quotesChunked(d, ids.slice(0, 360), now), imagesFor(d, rows.map((r) => r.name)), db.loadLatestFx(d),
-        d.prepare('SELECT item_id, target_kop FROM sell_alerts WHERE telegram_id = ? AND notified_at IS NULL').bind(tid).all<{ item_id: number; target_kop: number }>(),
+        d.prepare(`SELECT a.item_id, a.target_kop FROM sell_alerts a WHERE a.telegram_id = ? AND (a.notified_at IS NULL OR EXISTS (
+          SELECT 1 FROM outbox o WHERE o.telegram_id = a.telegram_id AND o.kind = 'sell_target' AND o.state = 'pending'
+          AND o.created_at = a.notified_at AND (o.ref = 'sell:' || a.item_id || ':' || a.target_kop OR o.ref LIKE 'sell:' || a.item_id || ':' || a.target_kop || ':%')))`).bind(tid).all<{ item_id: number; target_kop: number }>(),
         walletCur(),
         // Стоимость приобретения (приоритет 5): из записанных покупок, средняя за 1 шт. по открытым позициям.
         d.prepare(`SELECT item_id, SUM((quantity - sold_quantity) * buy_price_kop + buy_fee_kop * (quantity - sold_quantity) / quantity) AS cost, SUM(quantity - sold_quantity) AS q
@@ -590,7 +599,9 @@ async function appApi(req: Request, env: Env, now: number, tid: number, rawDb?: 
         return {
           details, flags, pattern,
           itemId: r.item_id, name: r.name, category: r.category, categoryRu: CATEGORY_RU[r.category as 'case'] ?? r.category, qty: r.qty, marketable: !!r.marketable,
-          img: imgs.get(r.name) ?? null, priceKop: est, live: !!live, basis: val?.basis ?? null, status: ev.status, targetKop: targets.get(r.item_id) ?? null, netKop: net,
+          img: imgs.get(r.name) ?? null, priceKop: est, live: !!live,
+           steamProvider: live && (quotes.get(r.item_id) ?? []).find(q => q.source === 'steam' && q.price_type === 'lowest_listing')?.quality === 'openskin' ? 'OpenSkin' : null,
+           basis: val?.basis ?? null, status: ev.status, targetKop: targets.get(r.item_id) ?? null, netKop: net,
           advice: r.marketable ? ownedAdvice(sa, now) : null,
           prices: { listing: ev.listing, buyOrder: ev.buyOrder, median24h: ev.median24h, avg: ev.avg },
           // Приоритет 5: рыночная стоимость / после комиссии / себестоимость / потенциальная (не фактическая) прибыль.
@@ -851,14 +862,14 @@ async function appApi(req: Request, env: Env, now: number, tid: number, rawDb?: 
       const lots = (await T.openTrades(d, tid)).map((l) => ({ ...l, sold_quantity: l.sold_quantity + (pend.get(l.id) ?? 0) })).filter((l) => l.quantity > l.sold_quantity);
       const lotIds = [...new Set(lots.map((l) => l.item_id))].slice(0, 360);
       const [quotes, adv, imgs, avgs, fxm, wallet] = await Promise.all([
-        quotesChunked(d, lotIds),
+        quotesChunked(d, lotIds, now),
         adviceFor(d, tid, now, [...new Map(lots.map((l) => [l.item_id, { id: l.item_id, name: l.market_hash_name }])).values()]),
         imagesFor(d, lots.map((l) => l.market_hash_name)),
         steamAvgFor(d, lotIds), db.loadLatestFx(d), walletCur(),
       ]);
       const usd = fxm.get('USD') ?? null;
       const lotEv = new Map(lots.map((l) => [l.item_id, steamEvidence(quotes.get(l.item_id) ?? [], avgs.get(l.item_id), usd, now)]));
-      const lotSite = await siteKopFor(d, lots.filter((l) => { const e = lotEv.get(l.item_id)!; return !e.listing && !e.median24h && e.avg; }).map((l) => l.market_hash_name), usd, now);
+      const lotSite = await siteKopFor(d, lots.filter((l) => { const e = lotEv.get(l.item_id)!; return !e.listing && !e.median24h; }).map((l) => l.market_hash_name), usd, now);
       // Фактическая (реализованная) прибыль — только по записанным продажам, той же себестоимостью, что во вкладке «Продажи».
       // Steam Wallet и живые деньги не складываются (portfolio.ts).
       const [allT, allS] = await Promise.all([T.allTrades(d, tid), T.salesFor(d, tid)]);
@@ -867,14 +878,16 @@ async function appApi(req: Request, env: Env, now: number, tid: number, rawDb?: 
           const q = quotes.get(l.item_id) ?? [];
           // Только свежие котировки (аудит): старые цены больше не выдаются за текущие.
           const ev = lotEv.get(l.item_id)!;
-          const mv = marketValue(ev, lotSite.get(l.market_hash_name));
+          const mv = marketValue(ev);
+           const cashQuoteKop = !mv ? lotSite.get(l.market_hash_name) ?? null : null;
+           const steamProvider = mv?.basis === 'listing' && q.find(x => x.source === 'steam' && x.price_type === 'lowest_listing')?.quality === 'openskin' ? 'OpenSkin' : null;
           const sp = q.find((x) => x.source === 'skinport' && x.price_type === 'lowest_listing' && now - x.fetched_at < LIVE_MAX_AGE_SEC)?.price_kop ?? null;
           const val = { steamProceedsPerUnit: mv ? steamNetKop(Math.max(3, mv.kop), wallet) : null, steamBasis: mv?.basis ?? null, externalPricePerUnit: sp };
           const v = viewLot(l, val);
           return {
             id: l.id, itemId: l.item_id, name: l.market_hash_name, img: imgs.get(l.market_hash_name) ?? null, qty: l.quantity, openQty: v.openQty, buyKop: l.buy_price_kop, feeKop: l.buy_fee_kop,
             platform: l.buy_platform, platformRu: PLATFORM_RU[l.buy_platform] ?? l.buy_platform, date: l.buy_date, targetKop: l.target_sell_kop,
-            costKop: v.openCostKop, steamUnitKop: val.steamProceedsPerUnit, basis: val.steamBasis, marketUnitKop: mv?.kop ?? null, status: ev.status, externalUnitKop: val.externalPricePerUnit, valueKop: v.steamValueKop,
+            costKop: v.openCostKop, steamUnitKop: val.steamProceedsPerUnit, basis: val.steamBasis, marketUnitKop: mv?.kop ?? null, steamProvider, cashQuoteKop, status: ev.status, externalUnitKop: val.externalPricePerUnit, valueKop: v.steamValueKop,
             unrealizedKop: v.unrealizedSteamKop, roiBp: v.unrealizedRoiBp, sold: l.sold_quantity, advice: adv.get(l.item_id) ?? null,
             unlockAt: (() => { const u = unlockAt(l.buy_date, l.created_at); return u > now ? u : null; })(),
           };
@@ -886,17 +899,25 @@ async function appApi(req: Request, env: Env, now: number, tid: number, rawDb?: 
       });
     }
     if (path === 'inventory' && method === 'POST') {
+      const requestId = body.requestId;
+      if (requestId !== undefined && (typeof requestId !== 'string' || !/^[0-9a-f]{32}$/.test(requestId))) return bad('Неверный номер запроса');
+      if (typeof requestId === 'string') {
+        const saved = await T.findBuyRequest(d, tid, requestId);
+        if (saved) return json({ ok: true, ...saved });
+      }
       if (!isAdmin && (await T.openTrades(d, tid)).length >= LOTS_LIMIT) return bad(`Лимит — ${LOTS_LIMIT} открытых позиций в инвентаре. Отметь проданные или удали лишние.`);
       const name = typeof body.name === 'string' ? body.name.trim() : '';
-      const qty = Number(body.qty);
-      let price = Number(body.priceKop), fee = Number(body.feeKop ?? 0);
+      const qty = typeof body.qty === 'number' ? body.qty : NaN;
+      let price = typeof body.priceKop === 'number' ? body.priceKop : NaN;
+      let fee = body.feeKop === undefined ? 0 : typeof body.feeKop === 'number' ? body.feeKop : NaN;
       const platform = String(body.platform ?? '');
       const date = parseDateInput(String(body.date ?? 'сегодня'), warsawDate(now));
       // Сумма в валюте, в которой платил (cur + сотые доли): пересчёт по курсу НБУ на дату покупки.
       let rate: { per: number; exact: boolean } | null = null;
       if (body.cur !== undefined && date) {
         if (!isCurrency(body.cur)) return bad('Неизвестная валюта');
-        const pm = Number(body.priceMinor), fm = Number(body.feeMinor ?? 0);
+        const pm = typeof body.priceMinor === 'number' ? body.priceMinor : NaN;
+        const fm = body.feeMinor === undefined ? 0 : typeof body.feeMinor === 'number' ? body.feeMinor : NaN;
         if (!Number.isSafeInteger(pm) || pm < 0 || !Number.isSafeInteger(fm) || fm < 0) return bad('Неверная цена');
         rate = await rateOn(d, body.cur, date, warsawDate(now));
         if (!rate) return bad('Нет курса для этой валюты');
@@ -906,13 +927,17 @@ async function appApi(req: Request, env: Env, now: number, tid: number, rawDb?: 
       if (!Number.isInteger(qty) || qty < 1 || qty > 10000) return bad('Количество: от 1 до 10000');
       if (!Number.isSafeInteger(price) || price < 0) return bad('Неверная цена');
       if (!Number.isSafeInteger(fee) || fee < 0) return bad('Неверная комиссия');
+      if (!Number.isSafeInteger(price * qty + fee)) return bad('Слишком большая сумма');
       if (!(PLATFORMS as readonly string[]).includes(platform)) return bad('Выбери площадку');
       if (!date) return bad('Неверная дата (будущие даты не принимаются)');
       const item = await db.upsertItem(d, name, now);
       const signalId = Number.isSafeInteger(Number(body.signalId)) && Number(body.signalId) > 0 ? Number(body.signalId) : null;
-      const id = await T.addTrade(d, { tid, itemId: item.id, signalId, quantity: qty, buyPriceKop: price, buyFeeKop: fee, platform, buyDate: date, note: null, now });
+      const lot = { tid, itemId: item.id, signalId, quantity: qty, buyPriceKop: price, buyFeeKop: fee, platform, buyDate: date, note: null, now };
+      const rateExact = rate?.exact ?? true;
+      if (typeof requestId === 'string') return json({ ok: true, ...await T.addTradeOnce(d, lot, requestId, rateExact) });
+      const id = await T.addTrade(d, lot);
       await T.addWatchFromInventory(d, tid, item.id, now);
-      return json({ ok: true, id, rateExact: rate ? rate.exact : true });
+      return json({ ok: true, id, rateExact });
     }
     // «Пропало из инвентаря Steam» — предложить записать как продажи.
     if (path === 'inventory/gone' && method === 'GET') {
@@ -963,15 +988,30 @@ async function appApi(req: Request, env: Env, now: number, tid: number, rawDb?: 
       for (const [i, r] of list.entries()) {
         // Лимит запросов к базе за один вызов — останавливаемся заранее и честно говорим, сколько осталось (повтор не задвоит).
         if (budget.d1 < ROW_D1) { left = list.length - i; break; }
+        if (!r || typeof r !== 'object' || !Number.isSafeInteger(r.id)) { errors.push('Неверная запись'); continue; }
         const g = await d.prepare(`SELECT g.id, g.item_id, g.qty, i.market_hash_name AS name FROM inv_gone g JOIN items i ON i.id = g.item_id WHERE g.id = ? AND g.telegram_id = ? AND g.status = 'new'`)
           .bind(Number(r.id), tid).first<{ id: number; item_id: number; qty: number; name: string }>();
         if (!g) continue;
         if (r.action === 'skip') {
-          await d.prepare(`UPDATE inv_gone SET status = 'skip' WHERE id = ?`).bind(g.id).run();
-          skipped++;
+          const update = await d.prepare("UPDATE inv_gone SET status = 'skip' WHERE id = ? AND telegram_id = ? AND status = 'new'").bind(g.id, tid).run();
+          if (update.meta.changes === 1) skipped++;
           continue;
         }
-        const res = await recordSaleRow(d, tid, { itemId: g.item_id, name: g.name, maxQty: g.qty, qty: r.qty ?? g.qty, receivedKop: r.receivedKop, platform: r.platform, buyKop: r.buyKop, pending: r.pending === true, listKop: r.listKop, note: 'из «Пропало из инвентаря»' }, wallet, date, now);
+        if (r.action !== 'sold' && r.action !== 'listed') { errors.push(`${g.name}: выбери действие`); continue; }
+        const listed = r.action === 'listed' || r.pending === true;
+        if (!listed && r.confirmed !== true) { errors.push(`${g.name}: переоткрой приложение и подтверди полученную сумму`); continue; }
+        const qty = r.qty ?? g.qty;
+        if (typeof qty !== 'number' || !Number.isSafeInteger(qty) || qty < 1 || qty > g.qty) { errors.push(`${g.name}: количество от 1 до ${g.qty}`); continue; }
+        const amount = listed ? r.listKop : r.receivedKop;
+        if (typeof amount !== 'number' || !Number.isSafeInteger(amount) || amount <= 0 || !Number.isSafeInteger(amount * qty)) {
+          errors.push(`${g.name}: ${listed ? 'впиши цену объявления' : 'впиши, сколько получил'}`); continue;
+        }
+        if (r.buyKop != null && (typeof r.buyKop !== 'number' || !Number.isSafeInteger(r.buyKop) || r.buyKop < 0 || !Number.isSafeInteger(r.buyKop * qty))) {
+          errors.push(`${g.name}: неверная цена покупки`); continue;
+        }
+        const res = await recordSaleRow(d, tid, { itemId: g.item_id, name: g.name, maxQty: g.qty, qty,
+          receivedKop: listed ? undefined : amount, platform: r.platform, buyKop: r.buyKop, pending: listed,
+          listKop: listed ? amount : undefined, note: 'из «Пропало из инвентаря»' }, wallet, date, now);
         if (res.error) errors.push(res.error);
         if (!res.recordedQty) continue;
         resultKop += res.resultKop;

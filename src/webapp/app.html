@@ -492,8 +492,8 @@ function applyTheme(key) {
 // Одна тема — «Золото» (выбор тем убран по решению владельца).
 var THEME = applyTheme('gold');
 /** Выбор валюты для поля ввода; key — что запомнить (например, сайт продажи). */
-function curSelect(id, key) {
-  var def = (key && lsGet('cur_' + key)) || CUR.code;
+function curSelect(id, key, initial) {
+  var def = initial || (key && lsGet('cur_' + key)) || CUR.code;
   if (!FX[def]) def = CUR.code;
   return '<select id="' + id + '" class="cursel" style="width:auto;padding:8px 10px">' + Object.keys(FX).map(function (c) { return '<option value="' + c + '"' + (c === def ? ' selected' : '') + '>' + (CUR_SIGN[c] || c) + ' ' + c + '</option>'; }).join('') + '</select>';
 }
@@ -501,14 +501,17 @@ function curSelect(id, key) {
 /** Сумма из поля ввода: «1 234,56», «1.234,56», «1,234.56», «1.200» (= 1200), «12,5». Последний из «,» и «.» — дробная часть,
  *  если после него 1–2 цифры; одиночный разделитель с ровно 3 цифрами после — разделитель тысяч. null — пусто, NaN — не число. */
 function parseAmt(v) {
-  v = String(v == null ? '' : v).replace(/[^\d,.]/g, '');
-  if (v === '') return null;
-  var i = Math.max(v.lastIndexOf(','), v.lastIndexOf('.')), frac = i >= 0 ? v.slice(i + 1) : '';
-  var dec = i >= 0 && frac.length > 0 && frac.length <= 2 && /^\d+$/.test(frac);
-  var whole = (dec ? v.slice(0, i) : v).replace(/[,.]/g, '');
-  if (whole === '' && !dec) return NaN;
-  var n = parseFloat((whole || '0') + (dec ? '.' + frac : ''));
-  return isNaN(n) ? NaN : n;
+  v = String(v == null ? '' : v).trim().replace(/[\u00a0\u202f\u2009]/g, ' ');
+  if (!v) return null;
+  if (!/^[\d., ]+$/.test(v)) return NaN;
+  var i = Math.max(v.lastIndexOf(','), v.lastIndexOf('.')), tail = i >= 0 ? v.slice(i + 1) : '';
+  var dec = i >= 0 && /^\d{1,2}$/.test(tail);
+  var whole = dec ? v.slice(0, i) : v;
+  if (dec && whole.indexOf(v[i]) !== -1) return NaN;
+  if (whole && !/^\d+$/.test(whole) && !/^\d{1,3}([ .,])\d{3}(?:\1\d{3})*$/.test(whole)) return NaN;
+  if (!whole && !dec) return NaN;
+  var n = Number((whole.replace(/[ .,]/g, '') || '0') + (dec ? '.' + tail : ''));
+  return Number.isSafeInteger(Math.round(n * 100)) ? n : NaN;
 }
 function toKopIn(v, code) { var n = parseAmt(v); return n == null || isNaN(n) ? n : Math.round(n * 100 * (FX[code] || CUR.per)); }
 function unitsIn(k, code) { return k == null ? '' : String(+(k / 100 / (FX[code] || CUR.per)).toFixed(2)).replace('.', ','); }
@@ -1129,7 +1132,7 @@ function deals() {
     var r = res[0], mine = [];
     var h = recSwitch('recs');
     if (!r.fetchedAt) {
-      h += '<div class="empty"><div class="e">⏳</div>Рынок ещё не проверен.<br>Бот проверяет цены каждые 10 минут — загляни чуть позже.</div>';
+      h += '<div class="empty"><div class="e">⏳</div>Рынок ещё не проверен.<br>Как появятся свежие данные, здесь будут идеи. Пока можно найти один скин во вкладке «Цены».</div>';
     } else {
       state.cache.recsAt = r.fetchedAt;
       h += '<div class="mut" style="font-size:13px;margin:0 2px 6px">Проверено ' + ago(r.fetchedAt) + ' · 5 площадок · комиссии учтены · <a id="r-how" style="color:var(--link)">как это работает?</a>' + (r.stale ? ' ⚠️ данные устарели' : '') + '</div>';
@@ -1154,7 +1157,7 @@ function deals() {
     }
     view.innerHTML = h;
     if ($('#r-how')) $('#r-how').onclick = function () {
-      sheet('<h2>Как бот подбирает рекомендации</h2><div class="card info"><p>Каждые 10 минут бот сравнивает цены Steam, Skinport, Market.CSGO, Waxpeer и LIS-SKINS.</p><p>💸 <b>Купить и продать дороже</b> — где купить дешевле, чем потом можно продать, <b>после всех комиссий</b>. Только предметы, которые реально покупают (не меньше 7 продаж за неделю).</p><p>📈 <b>Растут в цене</b> — что уже дорожает последнюю неделю. Рост может развернуться.</p><p>«Получишь деньгами» — можно вывести с сайта. «На Steam» — останется на балансе Steam, вывести нельзя.</p></div><div class="note"><b>Честно:</b> «100% вырастет» не бывает. Цены — на момент проверки, перед покупкой проверь на сайте. Бот ничего не покупает сам. Свои пороги прибыли и комиссии банка — в Ещё → Настройки.</div>');
+      sheet('<h2>Как бот подбирает рекомендации</h2><div class="card info"><p>Бот сравнивает доступные свежие цены Steam, Skinport, Market.CSGO, Waxpeer и LIS-SKINS. Время последней проверки видно в «Идеях».</p><p>💸 <b>Купить и продать дороже</b> — где купить дешевле, чем потом можно продать, <b>после всех комиссий</b>. Только предметы, которые реально покупают (не меньше 7 продаж за неделю).</p><p>📈 <b>Растут в цене</b> — что уже дорожает последнюю неделю. Рост может развернуться.</p><p>«Получишь деньгами» — можно вывести с сайта. «На Steam» — останется на балансе Steam, вывести нельзя.</p></div><div class="note"><b>Честно:</b> «100% вырастет» не бывает. Цены — на момент проверки, перед покупкой проверь на сайте. Бот ничего не покупает сам. Свои пороги прибыли и комиссии банка — в Ещё → Настройки.</div>');
     };
     bindRecs(r.deals.concat(r.trends, r.hidden || []));
     if ($('#r-hid-b')) $('#r-hid-b').onclick = function () { haptic(); $('#r-hid').innerHTML = (r.hidden || []).map(recCard).join(''); bindRecs(r.deals.concat(r.trends, r.hidden || [])); };
@@ -1284,8 +1287,8 @@ function addSheet() {
 function howOften(n) {
   n = n || {};
   var h = '<h2>Как часто обновляется</h2><div class="sub">Бот работает сам, 24/7, даже когда приложение закрыто.</div><div class="card info">';
-  h += '<p>📥 <b>Цены</b> — сборщик забирает их примерно <b>каждые 10 минут</b> (расписание GitHub иногда опаздывает на 5–20 минут). Цены Steam обновляются по кругу: чем больше предметов в списках, тем дольше полный круг.</p>';
-  h += '<p>🌍 <b>Рекомендации «Что купить»</b> (Skinport, Market.CSGO, Waxpeer, LIS-SKINS, Steam) — пересчитываются <b>каждые ~10 минут</b>.</p>';
+  h += '<p>📥 <b>Цены</b> — у каждой площадки свой график. OpenSkin обновляет предложения Steam приблизительно раз в 6 часов. Смотри время рядом с каждой ценой: это возраст котировки, а не время открытия карточки.</p>';
+  h += '<p>🌍 <b>Рекомендации «Что купить»</b> (Skinport, Market.CSGO, Waxpeer, LIS-SKINS, Steam) — пересчитываются после новых данных. В «Идеях» указано время последней проверки.</p>';
   h += '<p>🧠 <b>Анализ</b> новых цен — каждую минуту.</p>';
   h += '<p>🔔 <b>Уведомления в Telegram</b> — ' + (n.enabled ? '<b>сразу</b>, как только находится выгодная сделка по твоему списку или срабатывает целевая цена. Одна и та же сделка повторно — не раньше чем через 6 часов (или если цена изменилась на 20%+). Не больше <b>' + n.maxPerHour + '</b> в час.' : '<b>выключены</b> (Ещё → Настройки).') + '</p>';
   h += '<p>🌙 <b>Тихие часы</b>: ' + n.quietStart + ':00–' + n.quietEnd + ':00 — ночью бот молчит.</p>';
@@ -1323,7 +1326,9 @@ function bindSearch(input, out, onPick, mark) {
 // ---------- Карточка предмета ----------
 // График цены сразу в окне скина (без отдельной кнопки): 7/30 дней, все площадки, что накопились.
 // Под названием скина — сразу график и цены на площадках (в любом окне скина, без кнопок).
-function skinTop() { return '<div id="icbox"><div class="skel" style="height:190px"></div></div>' + pricesBoxHtml(); }
+function skinTop(actions) {
+  return pricesBoxHtml() + (actions || '') + '<details class="more"><summary><span class="chev">›</span> График цен</summary><div id="icbox"><div class="skel" style="height:150px"></div></div></details>';
+}
 function skinRun(name) { inlineChart(name); loadPrices(name); }
 var CH = null;
 function chartClamp() {
@@ -1402,7 +1407,12 @@ function itemSheet(id, days) {
     if (!current()) return;
     var q = r.quotes, it = r.item;
     var h = (it.img ? '<img class="hero-img" src="' + esc(it.img) + '" alt="">' : '') + '<h2>' + esc(it.name) + '</h2><div class="sub">' + (ICON[it.category] || '') + ' ' + esc(it.categoryRu) + (it.stattrak ? ' · StatTrak™' : '') + (it.souvenir ? ' · Souvenir' : '') + '</div>';
-    h += skinTop();
+    var actions = '';
+    if (r.watchId) {
+      actions += '<label class="f"><span>🎯 Уведомить, когда в Steam будет не дороже (' + CUR.sign + ')</span><input id="tg" inputmode="decimal" placeholder="например 120" value="' + (r.targetKop ? units(r.targetKop) : '') + '"></label>';
+      actions += '<div class="btns"><button class="btn" id="i-tg">Сохранить цель</button><button class="btn danger" id="i-del">Убрать</button></div>';
+    } else actions += '<button class="btn" id="i-add">🔔 Следить за ценой</button>';
+    h += skinTop(actions);
     h += verdict(r.advice);
     if (it.uniquePriced) h += '<div class="card" style="color:var(--amber);font-size:14px">⚠️ Цена зависит от экземпляра (паттерн, фаза, float) — общие цены ориентировочные.</div>';
     h += '<div class="grid2">' +
@@ -1424,10 +1434,6 @@ function itemSheet(id, days) {
     more += '<div class="note">Линия — цена в Steam, пунктир — средняя за 7 дней: ниже пунктира — дешевле обычного. «≈» — пересчёт из долларов по курсу.</div>';
     h += '<details class="more"><summary><span class="chev">›</span> Подробнее: площадки, ликвидность</summary>' + more + '</details>';
     h += '<div class="btns"><button class="btn sec2" id="i-steam">Steam Market</button>' + (r.links.skinport ? '<button class="btn sec2" id="i-sp">Skinport</button>' : '') + '</div>';
-    if (r.watchId) {
-      h += '<label class="f"><span>🎯 Уведомить, когда в Steam будет не дороже (' + CUR.sign + ')</span><input id="tg" inputmode="decimal" placeholder="например 120" value="' + (r.targetKop ? units(r.targetKop) : '') + '"></label>';
-      h += '<div class="btns"><button class="btn" id="i-tg">Сохранить цель</button><button class="btn danger" id="i-del">Убрать</button></div>';
-    } else h += '<button class="btn" id="i-add">🔔 Следить за ценой</button>';
     h += '<button class="btn sec2" id="i-buy">🎒 Записать покупку</button>';
     h += reportLink();
     $('#sc').innerHTML = h;
@@ -1540,7 +1546,7 @@ function trades() {
       h += r.lots.length ? r.lots.map(function (l) {
         var nm = splitName(l.name);
         return '<div class="row" data-lot="' + l.id + '">' + pic(l.img, ICON[guessCat(l.name)] || '🎒') + '<div class="m"><div class="n">' + esc(nm.base) + '</div><div class="d">' + (nm.wear ? esc(nm.wear) + ' · ' : '') + '×' + l.openQty + ' · куплено по ' + uahShort(l.buyKop) + (l.unlockAt ? ' · 🔒 до ' + dateRu(l.unlockAt) : '') + '</div></div>' +
-          '<div class="r"><div class="big ' + cls(l.roiBp) + '">' + (l.roiBp == null ? '<span class="mut">нет цены</span>' : pct(l.roiBp)) + '</div><div style="margin-top:3px">' + actPill(l.advice) + '</div></div></div>';
+          '<div class="r"><div class="big ' + cls(l.roiBp) + '">' + (l.roiBp == null ? (l.cashQuoteKop ? '<span class="mut">≈ ' + uahShort(l.cashQuoteKop) + ' · внешние</span>' : '<span class="mut">нет цены</span>') : (l.steamProvider ? '≈ ' : '') + pct(l.roiBp)) + '</div><div style="margin-top:3px">' + actPill(l.advice) + '</div></div></div>';
       }).join('') : '<div class="empty"><div class="e">🧾</div>Пока пусто.</div>';
     }
     view.innerHTML = h;
@@ -1688,10 +1694,10 @@ function saveTarget(x, kop) {
 }
 function targetBox(x) {
   var el = $('#tgtbox'); if (!el) return;
-  var base = x.priceKop || 0;
+  var listing = x.prices && x.prices.listing, base = listing ? listing.kop : 0;
   var h = '<div class="sec">🎯 Цель продажи</div><div class="card">';
   if (x.targetKop) h += '<div style="display:flex;align-items:center;gap:10px"><div style="flex:1"><div style="font-weight:700">Сообщу, когда цена дойдёт до ' + uah(x.targetKop) + '</div>' +
-    (base ? '<div class="mut" style="font-size:13px">сейчас ' + (x.live ? '' : '≈ ') + uah(base) + ' · ' + (x.targetKop > base ? 'нужно ещё +' + Math.round((x.targetKop - base) * 100 / base) + '%' : 'уже дошла — уведомление придёт при следующем обновлении цен') + '</div>' : '') + '</div>' +
+    (base ? '<div class="mut" style="font-size:13px">сейчас ' + (x.steamProvider ? '≈ ' : '') + uah(base) + (listing.at ? ' · ' + ago(listing.at) : '') + ' · ' + (x.targetKop > base ? 'нужно ещё +' + Math.round((x.targetKop - base) * 100 / base) + '%' : 'по этому снимку цель достигнута') + '</div>' : '') + '</div>' +
     '<button class="btn danger" id="tg-del" style="width:auto;margin:0;padding:8px 12px">Убрать</button></div>';
   else {
     h += '<div class="mut" style="font-size:13px;margin-bottom:8px">Нажми — и бот пришлёт одно уведомление, когда цена в Steam станет такой или выше.</div>';
@@ -1721,7 +1727,7 @@ function steamPricesHtml(p) {
 }
 function valueCard(x) {
   if (!x.priceKop) return '<div class="card"><div style="font-weight:700">Нет актуальных данных</div><div class="mut" style="font-size:13px">Свежих цен Steam по этому предмету нет (объявления — не старше 6 ч, средние продаж — не старше 48 ч). Оценку и совет по продаже не показываю, чтобы не выдать старую цену за текущую.</div></div>' + steamPricesHtml(x.prices);
-  var h = '<div class="card">' + kv('Рыночная стоимость', approx(x.basis) + uah(x.priceKop) + '<div class="mut" style="font-size:12px;font-weight:400;white-space:normal">' + esc(BASIS[x.basis] || '') + '</div>') +
+  var h = '<div class="card">' + kv('Рыночная стоимость', (x.steamProvider ? '≈ ' : approx(x.basis)) + uah(x.priceKop) + '<div class="mut" style="font-size:12px;font-weight:400;white-space:normal">' + esc(BASIS[x.basis] || '') + '</div>') +
     kv('На баланс после комиссии Steam', x.netKop ? uah(x.netKop) + '<div class="mut" style="font-size:12px;font-weight:400">за 1 шт. · точный расчёт Steam</div>' : '—');
   if (x.qty > 1 && x.netKop) h += kv('Всего за ×' + x.qty, uah(x.netKop * x.qty));
   h += kv('Цена покупки', x.costKop ? uah(x.costKop) + ' за шт.' : '<a class="si-cost" style="color:var(--link);cursor:pointer">указать</a>');
@@ -1751,10 +1757,10 @@ function loadPrices(name) {
       h += line(r.steam, '<span class="ic" style="width:26px;height:26px;border-radius:7px;font-size:15px;flex:none">🎮</span>', 'Steam Market', siteMoney(r.steam.kop, 'steam'), '<div class="mut" style="font-size:11px">' + esc(BASIS[r.steam.basis] || '') + (stq ? ' · ' + ago(stq.at) : '') + (r.steam.provider ? ' · через OpenSkin, ≈ из USD' : '') + (r.steam.basis === 'median24h' ? ' · не цена лота' : '') + '</div>');
     } else h += '<div class="kv"><span>🎮 Steam Market</span><span class="mut">нет свежих данных</span></div>';
     all.forEach(function (x) {
-      var tags = (x.kind === 'reference' ? '<div class="mut" style="font-size:11px">ориентир площадки, не объявление</div>' : '') + (x.at ? '<div class="mut" style="font-size:11px">данные ' + ago(x.at) + (x.cur && x.cur !== 'USD' ? ' · из ' + esc(x.cur) : '') + (x.provider ? ' · через OpenSkin' : '') + '</div>' : '') + (x.kop === min && x.kind !== 'reference' ? '<span class="pos" style="font-size:11px;font-weight:700"> · дешевле всех</span>' : '') + (x.group === 'china' ? '<div class="mut" style="font-size:11px">Китай — нужен аккаунт на площадке</div>' : '') + (x.ref ? '<div style="font-size:11px;color:var(--amber)">партнёрская ссылка</div>' : '');
+      var tags = (x.kind === 'reference' ? '<div class="mut" style="font-size:11px">ориентир площадки, не объявление</div>' : '') + (x.at ? '<div class="mut" style="font-size:11px">данные ' + ago(x.at) + (x.cur && x.cur !== 'USD' ? ' · из ' + esc(x.cur) : '') + (x.provider ? ' · через OpenSkin' : '') + '</div>' : '') + (x.kop === min && x.kind !== 'reference' ? '<span class="pos" style="font-size:11px;font-weight:700"> · дешевле на внешних площадках</span>' : '') + (x.group === 'china' ? '<div class="mut" style="font-size:11px">Китай — нужен аккаунт на площадке</div>' : '') + (x.ref ? '<div style="font-size:11px;color:var(--amber)">партнёрская ссылка</div>' : '');
       h += line(x, ico(x), esc(x.name), '<span class="' + (x.kop === min ? 'pos' : '') + '">' + siteMoney(x.kop, x.key) + '</span>', tags);
     });
-    h += '</div><div class="note">Самые дешёвые объявления на момент обновления данных площадки, без комиссии при оплате. Совпадение — по точному названию (износ, StatTrak™, Souvenir). Данные старше 2 суток не показываются.' + (r.pattern ? ' <b>Цена этого предмета зависит от фазы/паттерна — объявления могут быть другого экземпляра.</b>' : '') + ' Нажми на площадку — откроется сайт. <a href="#" id="pcur">💱 Валюта площадок</a></div>';
+    h += '</div><div class="note">Steam и внешние площадки показаны отдельно: кошелёк Steam не равен живым деньгам. Цены объявлений без комиссии при оплате. Совпадение — по точному названию (износ, StatTrak™, Souvenir). Данные старше 2 суток не показываются.' + (r.pattern ? ' <b>Цена этого предмета зависит от фазы/паттерна — объявления могут быть другого экземпляра.</b>' : '') + ' Нажми на площадку — откроется сайт. <a href="#" id="pcur">💱 Валюта площадок</a></div>';
     el.innerHTML = h;
     if ($('#pcur')) $('#pcur').onclick = function (e) { e.preventDefault(); haptic(); siteCurSheet(); };
     Array.prototype.forEach.call(el.querySelectorAll('[data-url]'), function (row) { row.onclick = function () { haptic(); openLink(row.getAttribute('data-url')); }; });
@@ -1836,33 +1842,58 @@ function platformOptions(sel, noGift) {
 function today() { var d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
 function toKop(v) { var n = parseAmt(v); return n == null || isNaN(n) ? n : Math.round(n * 100 * CUR.per); }
 function buyForm(pre) {
+  var initialCur = pre.priceKop != null ? CUR.code : null;
+  var requestId = '', submitted = '', saving = false;
   var h = '<h2>Записать покупку</h2><div class="sub">Бот ничего не покупает сам — это учёт твоих реальных сделок.</div>';
   h += pre.name ? '<div class="card" style="font-weight:600">' + esc(pre.name) + '</div>' : '<label class="f"><span>Предмет</span><input id="bq" placeholder="🔍 Название — можно по-русски: «ак красная линия»" autocomplete="off"></label><div id="bsr"></div><div class="card" id="bname" style="display:none;font-weight:600"></div>';
-  h += '<div class="grid2" style="margin-top:10px"><label class="f" style="margin:0"><span>Количество</span><input id="bqty" inputmode="numeric" value="1"></label><label class="f" style="margin:0"><span>Цена за 1 шт.</span><input id="bpr" inputmode="decimal" value="' + (pre.priceKop != null ? units(pre.priceKop) : '') + '" placeholder="0 — бесплатно"></label></div>';
+  h += '<div class="grid2" style="margin-top:10px"><label class="f" style="margin:0"><span>Количество</span><input id="bqty" inputmode="numeric" value="1"></label><label class="f" style="margin:0"><span>Цена за 1 шт.</span><input id="bpr" inputmode="decimal" value="' + (pre.priceKop != null ? unitsIn(pre.priceKop, initialCur) : '') + '" placeholder="0 — бесплатно"></label></div>';
   // Валюта, в которой платил (рубли, доллары, злотые…): пересчёт в валюту бота по курсу НБУ. Выбор запоминается.
-  h += '<label class="f" style="margin:10px 0 0"><span>Валюта цены и комиссии</span>' + curSelect('bcur', 'buy') + '</label>';
+  h += '<label class="f" style="margin:10px 0 0"><span>Валюта цены и комиссии</span>' + curSelect('bcur', 'buy', initialCur) + '</label>';
   h += '<label class="f"><span>Где куплено</span><select id="bpl">' + platformOptions(pre.platform || 'skinport') + '</select></label>';
   h += '<div class="grid2"><label class="f" style="margin:10px 0 0"><span>Комиссии всего</span><input id="bfee" inputmode="decimal" placeholder="0"></label><label class="f" style="margin:10px 0 0"><span>Дата</span><input id="bdt" type="date" value="' + today() + '" max="' + today() + '"></label></div>';
   h += '<button class="btn" id="bsave">Сохранить</button>';
   sheet(h);
   var name = pre.name || null;
   if (!pre.name) bindSearch($('#bq'), $('#bsr'), function (n) { name = n; $('#bq').parentNode.style.display = 'none'; $('#bname').style.display = 'block'; $('#bname').textContent = n; }, '✓');
+  var priceEdited = false, prevCur = $('#bcur').value;
+  $('#bpr').addEventListener('input', function () { priceEdited = true; });
+  $('#bcur').onchange = function () {
+    if (prevCur === this.value) return;
+    if (pre.priceKop != null && !priceEdited) $('#bpr').value = unitsIn(pre.priceKop, this.value);
+    else if ($('#bpr').value.trim()) { $('#bpr').value = ''; toast('Валюта изменена — впиши цену в новой валюте'); }
+    $('#bfee').value = '';
+    prevCur = this.value;
+  };
   $('#bsave').onclick = function () {
-    var bc = $('#bcur').value, price = toKopIn($('#bpr').value, bc), fee = toKopIn($('#bfee').value, bc) || 0;
-    var pa = parseAmt($('#bpr').value), fa = parseAmt($('#bfee').value);
-    lsSet('cur_buy', bc);
+    if (saving) return;
+    var bc = $('#bcur').value, pa = parseAmt($('#bpr').value), fa = parseAmt($('#bfee').value), qty = Number($('#bqty').value);
     if (!name) return toast('Выбери предмет');
-    if (price == null || isNaN(price) || price < 0) return toast('Введи цену');
-    // Сумма — в валюте, в которой платил: сервер пересчитает по курсу НБУ на дату покупки.
-    api('inventory', { method: 'POST', body: { name: name, qty: +$('#bqty').value, priceKop: price, feeKop: fee, cur: bc, priceMinor: Math.round(pa * 100), feeMinor: fa ? Math.round(fa * 100) : 0, platform: $('#bpl').value, date: $('#bdt').value, signalId: pre.signalId || null } })
-      .then(function (r) { haptic('ok'); toast(r.rateExact === false ? 'Записано. Курса на эту дату нет — взят сегодняшний' : 'Записано в покупки'); state.invTab = 'mine'; go('trades'); }).catch(function (e) { toast(e.message); });
+    if (pa == null || !Number.isFinite(pa) || pa < 0) return toast('Введи цену числом, например 40,50');
+    if (fa !== null && (!Number.isFinite(fa) || fa < 0)) return toast('Введи комиссию числом или оставь пустой');
+    if (!Number.isInteger(qty) || qty < 1 || qty > 10000) return toast('Количество: целое число от 1 до 10 000');
+    var body = { name: name, qty: qty, priceKop: toKopIn($('#bpr').value, bc), feeKop: fa === null ? 0 : toKopIn($('#bfee').value, bc), cur: bc,
+      priceMinor: Math.round(pa * 100), feeMinor: Math.round((fa || 0) * 100), platform: $('#bpl').value, date: $('#bdt').value, signalId: pre.signalId || null };
+    var fingerprint = JSON.stringify(body);
+    if (fingerprint !== submitted) {
+      requestId = Array.prototype.map.call(crypto.getRandomValues(new Uint8Array(16)), function (x) { return x.toString(16).padStart(2, '0'); }).join('');
+      submitted = fingerprint;
+    }
+    body.requestId = requestId;
+    var button = $('#bsave'), current = sheetResponse('#sc');
+    button.disabled = saving = true;
+    lsSet('cur_buy', bc);
+    api('inventory', { method: 'POST', body: body })
+      .then(function (r) { haptic('ok'); toast(r.rateExact === false ? 'Записано. Курса на эту дату нет — взят сегодняшний' : 'Записано в покупки'); if (current()) { state.invTab = 'mine'; go('trades'); } })
+      .catch(function (e) { saving = false; if (current()) button.disabled = false; toast(e.message); });
   };
 }
+
 function lotSheet(l) {
   if (!l) return;
   var h = '<h2>' + esc(l.name) + '</h2><div class="sub">Куплено ' + esc(l.date) + ' · ' + esc(l.platformRu) + '</div>' + skinTop() + verdict(l.advice);
   h += '<div class="card">' + kv('Количество', l.openQty + (l.sold ? ' (продано ' + l.sold + ')' : '')) + kv('Цена покупки', uah(l.buyKop) + ' / шт.') + (l.feeKop ? kv('Комиссия покупки', uah(l.feeKop)) : '') +
-    kv('Себестоимость остатка', uah(l.costKop)) + kv('Придёт в Steam сейчас', l.steamUnitKop == null ? 'нет цены' : uah(l.steamUnitKop) + ' / шт.') +
+    kv('Себестоимость остатка', uah(l.costKop)) + kv('Придёт в Steam сейчас', l.steamUnitKop == null ? 'нет свежих данных Steam' : (l.steamProvider ? '≈ ' : '') + uah(l.steamUnitKop) + ' / шт.') +
+     (l.cashQuoteKop ? kv('Оценка на внешних площадках', '≈ ' + uah(l.cashQuoteKop) + ' / шт., до комиссий') : '') +
     kv('Skinport, объявление', l.externalUnitKop == null ? '—' : uah(l.externalUnitKop) + ' / шт.') +
     kv('Оценочная разница', '<span class="' + cls(l.unrealizedKop) + '">' + uah(l.unrealizedKop, true) + (l.roiBp != null ? ' (' + pct(l.roiBp) + ')' : '') + '</span>') + '</div>';
   h += '<div class="note">Оценка — не прибыль: прибыль появляется только после продажи.</div>';
@@ -1948,14 +1979,14 @@ function goneSheet() {
   api('inventory/gone').then(function (r) {
     if (!r.items.length) { closeSheet(); return toast('Всё уже записано'); }
     var site = r.lastSite || lsGet('last_site') || 'other';
-    var h = '<h2>📦 Пропало из инвентаря</h2><div class="sub">Бот сравнил инвентарь с прошлым обновлением. Отметь, что продал, — остальное «не продавал».</div>';
+    var h = '<h2>📦 Пропало из инвентаря</h2><div class="sub">Отметь только то, что действительно продал или выставил. Остальное можно проверить позже.</div>';
     var siteOpts = function (sel) { return r.platforms.map(function (p) { return '<option value="' + p.v + '"' + (p.v === sel ? ' selected' : '') + '>' + esc(p.t) + '</option>'; }).join(''); };
-    h += '<div class="mut" style="font-size:12px;margin:0 2px 8px">Бот подставил цену, за которую сейчас продают такой же предмет. Подходит — оставь. Площадка и прочее — в «Подробностях».</div>';
+    h += '<div class="mut" style="font-size:12px;margin:0 2px 8px">Цена объявления — только ориентир. В «Продал» введи сумму, которую действительно получил после комиссии.</div>';
     h += r.items.map(function (x) {
       var needBuy = x.lotQty < x.qty;
       return '<div class="card" data-g="' + x.id + '"><div style="display:flex;gap:10px;align-items:center">' + pic(x.img, '🎒') + '<div style="flex:1;font-weight:600">' + esc(x.name) + (x.qty > 1 ? ' ×' + x.qty : '') + '</div></div>' +
-        '<div class="seg g-act" style="margin:8px 0"><button data-v="listed">🏷 Выставил</button><button data-v="sold" class="on">💸 Продал</button><button data-v="skip">Не продавал</button></div>' +
-        '<div class="g-f"><label class="f" style="margin:0"><span class="g-pl">Получил за 1 шт.</span><input class="g-p" inputmode="decimal"></label>' +
+        '<div class="seg g-act" style="margin:8px 0"><button data-v="review" class="on">Позже</button><button data-v="listed">Выставил</button><button data-v="sold">Продал</button><button data-v="skip">Не продавал</button></div>' +
+        '<div class="g-f" style="display:none"><label class="f" style="margin:0"><span class="g-pl">Получил за 1 шт.</span><input class="g-p" inputmode="decimal"></label>' +
         '<div class="mut g-hint" style="font-size:12px;margin-top:4px"></div>' +
         '<div class="g-tg" style="color:var(--accent);font-size:14px;margin-top:8px;cursor:pointer">Подробности ›</div>' +
         '<div class="g-d" style="display:none;margin-top:8px"><div class="grid2" style="margin-bottom:8px"><label class="f" style="margin:0"><span>Где</span><select class="g-site" id="gs-' + x.id + '">' + siteOpts(site) + '</select></label><label class="f" style="margin:0"><span>Валюта</span>' + curSelect('gc-' + x.id, site) + '</label></div>' +
@@ -1967,53 +1998,49 @@ function goneSheet() {
     h += (r.items.some(function (x) { return x.lotQty < x.qty; }) ? '<label class="f"><span>Валюта, в которой покупал</span>' + curSelect('gbcur', 'buy') + '</label>' : '');
     h += '<button class="btn" id="gsave">Записать</button>';
     sheet(h);
-    var fill = function (force) {
+    var fill = function () {
       r.items.forEach(function (x) {
-        var el = document.querySelector('[data-g="' + x.id + '"]'), inp = el.querySelector('.g-p'), sel = $('#gs-' + x.id);
-        // Нет цены на выбранной площадке — берём другую, где она есть (сначала Steam).
-        if (!x.prices[sel.value] && !sel.getAttribute('data-user')) {
-          var alt = ['steam'].concat(r.platforms.map(function (p) { return p.v; })).filter(function (v) { return x.prices[v]; })[0];
-          if (alt) { sel.value = alt; var cc = lsGet('cur_' + alt); if (cc && FX[cc]) $('#gc-' + x.id).value = cc; }
-        }
-        var s = sel.value, c = $('#gc-' + x.id).value, k = x.prices[s], pn = (r.platforms.filter(function (p) { return p.v === s; })[0] || {}).t || s;
-        el.querySelector('.g-hint').textContent = k ? 'Рекомендую ≈ ' + unitsIn(k, c) + ' ' + (CUR_SIGN[c] || c) + ' — самое дешёвое объявление сейчас (' + pn + ')' : 'Цены для этого предмета нет — впиши сумму сам';
-        if (k && (force || !inp.getAttribute('data-ed'))) inp.value = unitsIn(k, c);
+        var el = document.querySelector('[data-g="' + x.id + '"]'), s = $('#gs-' + x.id).value, c = $('#gc-' + x.id).value, k = x.prices[s];
+        el.querySelector('.g-hint').textContent = k ? 'Ориентир объявления: ≈ ' + unitsIn(k, c) + ' ' + (CUR_SIGN[c] || c) + '. Это не полученная сумма.' : 'Нет ориентира по этой площадке.';
       });
     };
-    fill(true);
-    Array.prototype.forEach.call(document.querySelectorAll('.g-p'), function (i) { i.oninput = function () { i.setAttribute('data-ed', '1'); }; });
+    var clearAmount = function (id) { document.querySelector('[data-g="' + id + '"] .g-p').value = ''; };
+    fill();
     r.items.forEach(function (x) {
       $('#gs-' + x.id).onchange = function () {
-        this.setAttribute('data-user', '1');
         var c = lsGet('cur_' + this.value); if (c && FX[c]) $('#gc-' + x.id).value = c;
-        document.querySelector('[data-g="' + x.id + '"] .g-p').removeAttribute('data-ed'); fill(false);
+        clearAmount(x.id); fill();
       };
-      $('#gc-' + x.id).onchange = function () { fill(false); };
+      $('#gc-' + x.id).onchange = function () { clearAmount(x.id); fill(); };
     });
     Array.prototype.forEach.call(document.querySelectorAll('.g-act button'), function (b) {
       b.onclick = function () {
         haptic(); var card = b.closest('[data-g]');
         Array.prototype.forEach.call(card.querySelectorAll('.g-act button'), function (x) { x.classList.toggle('on', x === b); });
         var v = b.getAttribute('data-v');
-        card.querySelector('.g-f').style.display = v === 'skip' ? 'none' : '';
+        card.querySelector('.g-f').style.display = (v === 'sold' || v === 'listed') ? '' : 'none';
+        card.querySelector('.g-p').value = '';
         card.querySelector('.g-pl').textContent = v === 'listed' ? 'Выставил за 1 шт.' : 'Получил за 1 шт.';
       };
     });
     Array.prototype.forEach.call(document.querySelectorAll('.g-tg'), function (t) { t.onclick = function () { haptic(); var d = t.parentNode.querySelector('.g-d'), o = d.style.display === 'none'; d.style.display = o ? '' : 'none'; t.textContent = o ? 'Подробности ⌄' : 'Подробности ›'; }; });
     Array.prototype.forEach.call(document.querySelectorAll('.g-zero'), function (b) { b.onclick = function () { haptic(); b.closest('[data-g]').querySelector('.g-b').value = '0'; }; });
     $('#gsave').onclick = function () {
+      if ($('#gsave').disabled) return;
       var bc = $('#gbcur') ? $('#gbcur').value : CUR.code, rows = [], used = {}, s = null;
       for (var i = 0; i < r.items.length; i++) {
         var x = r.items[i], card = document.querySelector('[data-g="' + x.id + '"]');
         var act = card.querySelector('.g-act .on').getAttribute('data-v');
+        if (act === 'review') continue;
         if (act === 'skip') { rows.push({ id: x.id, action: 'skip' }); continue; }
         s = $('#gs-' + x.id).value; var c = $('#gc-' + x.id).value; used[s] = c;
         var p = toKopIn(card.querySelector('.g-p').value, c), q = card.querySelector('.g-q') ? +card.querySelector('.g-q').value : x.qty;
         var bi = card.querySelector('.g-b'), b = bi ? toKopIn(bi.value, bc) : null;
         if (!(p > 0)) return toast(x.name + (act === 'listed' ? ': впиши цену, за которую выставил' : ': впиши, сколько получил'));
         if (bi && (b == null || isNaN(b) || b < 0)) { var dd = card.querySelector('.g-d'); dd.style.display = ''; card.querySelector('.g-tg').textContent = 'Подробности ⌄'; return toast(x.name + ': впиши, за сколько покупал (0 — если выпал)'); }
-        rows.push(act === 'listed' ? { id: x.id, action: 'sold', platform: s, listKop: p, qty: q, buyKop: b, pending: true } : { id: x.id, action: 'sold', platform: s, receivedKop: p, qty: q, buyKop: b, pending: false });
+        rows.push(act === 'listed' ? { id: x.id, action: 'listed', platform: s, listKop: p, qty: q, buyKop: b, pending: true } : { id: x.id, action: 'sold', platform: s, receivedKop: p, qty: q, buyKop: b, pending: false, confirmed: true });
       }
+      if (!rows.length) return toast('Сначала отметь хотя бы один предмет');
       for (var u in used) if (used.hasOwnProperty(u)) lsSet('cur_' + u, used[u]); if (s) lsSet('last_site', s); if ($('#gbcur')) lsSet('cur_buy', bc);
       var anyPend = rows.some(function (z) { return z.pending; }), allPend = rows.length && rows.every(function (z) { return z.pending || z.action === 'skip'; });
       $('#gsave').disabled = true;

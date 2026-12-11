@@ -9,6 +9,8 @@ import * as db from '../storage/db.ts';
 import { D1_RESERVE, type Budget } from '../storage/budget.ts';
 import { storedOpenSteam, withOpenSteam } from './open-prices.ts';
 import { LIVE_MAX_AGE_SEC } from './evidence.ts';
+import { pickSellQuote } from './sellalerts.ts';
+import { TERMS_VERSION } from './terms.ts';
 import { fetchSteamPriceOverview, type OpenQuote } from '../api/steam.ts';
 import { fetchSkinportItems, fetchSkinportSales } from '../api/skinport.ts';
 import { fetchCsfloatListings } from '../api/csfloat.ts';
@@ -27,7 +29,7 @@ import { valuation, viewLot, roiBucket } from './portfolio.ts';
 import { outcomeAfter } from './quality.ts';
 import { warsawHour, warsawDate, utcDay } from '../utils/time.ts';
 import { steamListingUrl, type Fetcher } from '../utils/http.ts';
-import { deliverAt, enqueueStmt, enqueueEditsStmt, loadUserSettings, withDefaults, type Delivery } from './audience.ts';
+import { nextAllowed, deliverAt, enqueueStmt, enqueueEditsStmt, loadUserSettings, withDefaults, type Delivery } from './audience.ts';
 import { parseMarketWeek, dayAlertCats, dayAlertKeys, marketDayPost, type MarketWeek } from './marketweek.ts';
 import { selfCheckIssues, selfCheckInput, dueIssues } from './selfcheck.ts';
 import { loadRefs, refsChannelPost, refsChannelKb, REFS_HEAD } from './refs.ts';
@@ -739,20 +741,38 @@ export async function jobDailyReport(ctx: Ctx): Promise<void> {
 export const OUTBOX_PER_RUN = 40;
 export async function jobOutbox(ctx: Ctx): Promise<void> {
   const rows = (await ctx.db.prepare(
-    `SELECT id, telegram_id, kind, ref, signal_id, text, keyboard, edit_msg_id, created_at FROM outbox
-     WHERE state = 'pending' AND not_before <= ? ORDER BY edit_msg_id IS NULL, kind = 'recs', not_before LIMIT ?`,
-  ).bind(ctx.now, OUTBOX_PER_RUN).all<{ id: number; telegram_id: number; kind: string; ref: string; signal_id: number | null; text: string; keyboard: string | null; edit_msg_id: number | null; created_at: number }>()).results;
+    `WITH pending AS (
+       SELECT * FROM outbox WHERE state = 'pending' AND not_before <= ?
+       ORDER BY edit_msg_id IS NULL, kind = 'recs', not_before LIMIT ?
+     )
+     SELECT o.id, o.telegram_id, o.kind, o.ref, o.signal_id, o.text, o.keyboard, o.edit_msg_id, o.created_at,
+       s.state AS signal_state, COALESCE(sell.item_id, w.item_id) AS target_id,
+       COALESCE(sell.target_kop, w.target_buy_kop) AS target_kop, q.price_kop AS live_kop, q.fetched_at AS live_at
+     FROM pending o
+     LEFT JOIN signals s ON s.id = o.signal_id
+     LEFT JOIN watchlist w ON o.kind = 'target' AND w.telegram_id = o.telegram_id AND w.item_id = s.item_id AND w.active = 1
+       AND s.dedup_key = 'target_price:' || w.item_id || ':steam:' || w.target_buy_kop
+     LEFT JOIN sell_alerts sell ON o.kind = 'sell_target' AND sell.telegram_id = o.telegram_id AND sell.notified_at = o.created_at
+       AND (o.ref = 'sell:' || sell.item_id || ':' || sell.target_kop OR
+         o.ref LIKE 'sell:' || sell.item_id || ':' || sell.target_kop || ':%')
+     LEFT JOIN market_quotes q ON q.item_id = COALESCE(sell.item_id, w.item_id) AND q.source = 'steam' AND q.price_type = 'lowest_listing'
+     ORDER BY o.edit_msg_id IS NULL, o.kind = 'recs', o.not_before`,
+  ).bind(ctx.now, OUTBOX_PER_RUN).all<{
+    id: number; telegram_id: number; kind: string; ref: string; signal_id: number | null; text: string;
+    keyboard: string | null; edit_msg_id: number | null; created_at: number; signal_state: string | null;
+    target_id: number | null; target_kop: number | null; live_kop: number | null; live_at: number | null;
+  }>()).results;
   if (!rows.length) return;
   const tids = [...new Set(rows.map((r) => r.telegram_id))];
-  const sigIds = [...new Set(rows.map((r) => r.signal_id).filter((x): x is number => x !== null))];
-  const [st, sent, sigs] = await Promise.all([
+  const targetIds = [...new Set(rows.map(r => r.target_id).filter((id): id is number => id !== null))];
+  const [st, sent, open] = await Promise.all([
     loadUserSettings(ctx.db, tids),
     ctx.db.prepare(`SELECT telegram_id, COUNT(*) AS n FROM outbox WHERE state = 'sent' AND edit_msg_id IS NULL AND sent_at >= ? AND telegram_id IN (${tids.map(() => '?').join(',')}) GROUP BY telegram_id`)
       .bind(ctx.now - 3600, ...tids).all<{ telegram_id: number; n: number }>(),
-    sigIds.length ? ctx.db.prepare(`SELECT id, state FROM signals WHERE id IN (${sigIds.map(() => '?').join(',')})`).bind(...sigIds).all<{ id: number; state: string }>() : Promise.resolve({ results: [] as { id: number; state: string }[] }),
+    storedOpenSteam(ctx.db, targetIds, ctx.now),
   ]);
   const count = new Map(sent.results.map((r) => [r.telegram_id, r.n]));
-  const sigState = new Map(sigs.results.map((r) => [r.id, r.state]));
+  const usd = open.size ? (await fxMap(ctx)).get('USD') ?? null : null;
   const upd: D1PreparedStatement[] = [];
   const drop = (id: number) => upd.push(ctx.db.prepare(`UPDATE outbox SET state = 'dropped' WHERE id = ?`).bind(id));
   const blocked = new Set<number>();
@@ -762,12 +782,46 @@ export async function jobOutbox(ctx: Ctx): Promise<void> {
   for (const r of rows) {
     if (sentNow && sentNow % 10 === 0 && upd.length) await flush();
     if (blocked.has(r.telegram_id)) { drop(r.id); continue; }
-    if (r.signal_id !== null && !['confirmed', 'notified'].includes(sigState.get(r.signal_id) ?? '')) { drop(r.id); continue; }
+    if (r.signal_id !== null && !['confirmed', 'notified'].includes(r.signal_state ?? '')) { drop(r.id); continue; }
     if (r.edit_msg_id === null) {
-      const openExpiry = r.kind === 'target' ? /^open-skin:\d+:(\d+)$/.exec(r.ref)?.[1] : undefined;
-      if (openExpiry && ctx.now > Number(openExpiry)) { drop(r.id); continue; }
-      if (ctx.now - r.created_at > 12 * 3600) { drop(r.id); continue; } // устарело (например, долго ждало конца тихих часов)
-      const limit = db.num(st.get(r.telegram_id)?.max_per_hour ?? '6') || 6;
+      const s = st.get(r.telegram_id)!;
+      const isSell = r.kind === 'sell_target';
+      const isTarget = r.kind === 'target' || isSell;
+      const dropNotification = () => {
+        drop(r.id);
+        // Release only the exact sell target this row reserved; a removed or replaced target is left alone.
+        if (isSell && r.target_id !== null) upd.push(ctx.db.prepare(
+          'UPDATE sell_alerts SET notified_at = NULL WHERE telegram_id = ? AND item_id = ? AND target_kop = ? AND notified_at = ?',
+        ).bind(r.telegram_id, r.target_id, r.target_kop, r.created_at));
+      };
+      const daily = r.kind === 'inventory' && r.ref.startsWith('daily:');
+      const setting = isTarget ? 'sig_target' : r.kind === 'arbitrage' ? 'sig_arbitrage'
+        : r.kind === 'change' ? 'sig_change' : daily ? 'daily_report' : r.kind === 'inventory' ? 'sig_inventory' : null;
+      if ((setting && (s.notify_enabled !== '1' || s[setting] !== '1')) || (isSell && s.terms_ok !== TERMS_VERSION)) {
+        dropNotification(); continue;
+      }
+      const expiresAt = isSell ? /^sell:\d+:\d+:(\d+):\d+$/.exec(r.ref)?.[1]
+        : r.kind === 'target' ? /^open-skin:\d+:(\d+)(?::\d+)?$/.exec(r.ref)?.[1] : undefined;
+      if (expiresAt && ctx.now >= Number(expiresAt)) { dropNotification(); continue; }
+      if (ctx.now - r.created_at > 12 * 3600) { dropNotification(); continue; }
+      if (isTarget) {
+        const quote = r.target_id === null ? null : pickSellQuote(
+          r.live_at === null ? null : { price_kop: r.live_kop, fetched_at: r.live_at },
+          open.get(r.target_id), usd, ctx.now,
+        );
+        if (!quote || r.target_kop === null || (isSell ? quote.kop < r.target_kop : quote.kop > r.target_kop)) {
+          dropNotification(); continue;
+        }
+      }
+      if (setting) {
+        const at = nextAllowed(ctx.now, db.num(s.quiet_start), db.num(s.quiet_end));
+        if (at > ctx.now) {
+          if (expiresAt && at >= Number(expiresAt)) dropNotification();
+          else upd.push(ctx.db.prepare('UPDATE outbox SET not_before = ? WHERE id = ?').bind(at, r.id));
+          continue;
+        }
+      }
+      const limit = db.num(s.max_per_hour) || 6;
       if ((count.get(r.telegram_id) ?? 0) >= limit) {
         upd.push(ctx.db.prepare('UPDATE outbox SET not_before = ? WHERE id = ?').bind(ctx.now + 600, r.id));
         continue;

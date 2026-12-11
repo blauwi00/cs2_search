@@ -79,6 +79,7 @@ export function deleteUserStmts(d: D1Database, tid: number): D1PreparedStatement
   return [
     q('DELETE FROM trade_sales WHERE trade_id IN (SELECT id FROM trades WHERE telegram_id = ?)'),
     q('DELETE FROM trades WHERE telegram_id = ?'),
+    d.prepare('DELETE FROM meta WHERE key GLOB ?').bind(`invbuy:${tid}:*`),
     q('DELETE FROM goal_deposits WHERE telegram_id = ?'),
     q('DELETE FROM goals WHERE telegram_id = ?'),
     q('DELETE FROM audit_runs WHERE telegram_id = ?'),

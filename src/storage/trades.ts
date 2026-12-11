@@ -20,6 +20,36 @@ export async function addTrade(db: D1Database, t: NewTrade): Promise<number> {
   return r.id;
 }
 
+const buyRequestKey = (tid: number, requestId: string) => `invbuy:${tid}:${requestId}`;
+type BuyRequest = { id: number; rateExact: boolean };
+
+export async function findBuyRequest(db: D1Database, tid: number, requestId: string): Promise<BuyRequest | null> {
+  const found = await db.prepare('SELECT value FROM meta WHERE key = ?').bind(buyRequestKey(tid, requestId)).first<{value: string}>();
+  if (!found) return null;
+  try {
+    const saved = JSON.parse(found.value) as BuyRequest;
+    return Number.isSafeInteger(saved.id) && saved.id > 0 ? { id: saved.id, rateExact: Boolean(saved.rateExact) } : null;
+  } catch { return null; }
+}
+
+export async function addTradeOnce(db: D1Database, t: NewTrade, requestId: string, rateExact: boolean): Promise<BuyRequest> {
+  const key = buyRequestKey(t.tid, requestId);
+  // D1 executes this batch in one transaction; simultaneous retries see the same saved receipt.
+  await db.batch([
+    db.prepare(`INSERT INTO trades (telegram_id, item_id, signal_id, quantity, buy_price_kop, buy_fee_kop, buy_platform, buy_date, note, created_at, updated_at)
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM meta WHERE key = ?)`)
+      .bind(t.tid, t.itemId, t.signalId, t.quantity, t.buyPriceKop, t.buyFeeKop, t.platform, t.buyDate, t.note, t.now, t.now, key),
+    db.prepare(`INSERT INTO watchlist (telegram_id,item_id,created_at,source,priority)
+      SELECT ?,?,?,'inventory',2 WHERE NOT EXISTS (SELECT 1 FROM meta WHERE key = ?)
+      ON CONFLICT(telegram_id,item_id) DO UPDATE SET active=1,priority=MAX(watchlist.priority,2)`).bind(t.tid, t.itemId, t.now, key),
+    db.prepare(`INSERT OR IGNORE INTO meta(key,value)
+      SELECT ?, json_object('id',MAX(id),'rateExact',?) FROM trades WHERE telegram_id=? HAVING COUNT(*) > 0`).bind(key, rateExact ? 1 : 0, t.tid),
+  ]);
+  const saved = await findBuyRequest(db, t.tid, requestId);
+  if (!saved) throw new Error('trade insert failed');
+  return saved;
+}
+
 export async function getTrade(db: D1Database, tid: number, id: number): Promise<TradeRow | null> {
   return db.prepare(
     `SELECT t.*, i.market_hash_name, i.category FROM trades t JOIN items i ON i.id = t.item_id WHERE t.telegram_id = ? AND t.id = ?`,

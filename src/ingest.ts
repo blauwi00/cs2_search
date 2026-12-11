@@ -268,6 +268,7 @@ export async function handleIngest(req: Request, env: Env, now: number, rawDb?: 
         result.stored += batch.slice(mark ? 1 : 0).reduce((sum, r) => sum + (r.meta.changes ?? 0), 0);
       }
       if (valid.length) await setMetaStmt(d, 'open_prices_poll_at', String(now)).run();
+      if (valid.some(([, prices]) => prices.steam)) result.sellAlerts = (await jobSellAlerts({ db: d, now })).sent;
     } else if (body.kind === 'skinport_items') {
       if (body.error) {
         await db.sourceFail(d, 'skinport', 'degraded', `сборщик: ${String(body.error).slice(0, 200)}`, now, 1);

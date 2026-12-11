@@ -10,6 +10,8 @@
   // Steam и Skinport опрашивает GitHub Actions (.github/workflows/collect.yml), а не Worker.
   "vars": { "COLLECTOR": "github", "GH_REPO": "blauwi00/cs2_search" },
   "observability": { "enabled": true },
+  // Block deployment if a TypeScript check or locally mocked regression test fails.
+  "build": { "command": "npm run typecheck && node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/*.test.ts" },
   // Страница Mini App (src/webapp/app.html) встраивается в Worker как текст.
   "rules": [{ "type": "Text", "globs": ["**/*.html"], "fallthrough": true }],
   // Cron: каждую минуту вызывается планировщик; он сам решает, какие источники пора опрашивать.

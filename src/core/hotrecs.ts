@@ -91,7 +91,7 @@ export async function jobHotRecs(ctx: Ctx): Promise<{ queued: number }> {
       depositFeeBp: db.num(s.deposit_fee_bp), withdrawFeeBp: db.num(s.withdraw_fee_bp), minHeldSec: HELD_SEC,
     };
     const key = `${rs.minProfitKop}|${rs.minRoiBp}|${rs.depositFeeBp}|${rs.withdrawFeeBp}`;
-    if (!combos.has(key)) combos.set(key, combos.size < 40 ? buildRecs(scan.entries, fx, rs).deals : []);
+    if (!combos.has(key)) combos.set(key, combos.size < 40 ? buildRecs(scan.entries, fx, rs, ctx.now).deals : []);
     return combos.get(key)!;
   };
   const before = { ...sent }; // «новизна» — относительно прошлых рассылок, а не этой (и не прошлых частей этой же)

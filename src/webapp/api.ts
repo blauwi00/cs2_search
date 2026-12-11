@@ -21,7 +21,7 @@ import { warsawDate } from '../utils/time.ts';
 import { steamListingUrl, safeLink } from '../utils/http.ts';
 import { backtest } from '../core/quality.ts';
 import { advise, ACTION_RANK, type Advice } from '../core/advice.ts';
-import { buildRecs, MARKETS, SKINPORT_MIN_FEE_EUR_CENTS, itemUrl, loadSkinportPages, type Rec, type ItemPages } from '../core/recs.ts';
+import { buildRecs, hasFreshSteam, withoutStaleSteam, MARKETS, SKINPORT_MIN_FEE_EUR_CENTS, itemUrl, loadSkinportPages, type Rec, type ItemPages } from '../core/recs.ts';
 import { loadScan } from '../storage/scan.ts';
 import { WATCH_LIMIT, LOTS_LIMIT } from '../core/audience.ts';
 import { toKop, type FxRate } from '../currency/nbu.ts';
@@ -134,16 +134,18 @@ async function recsFor(d: D1Database, tid: number, now: number, m: Memo, pre?: {
   if (!scan || now - scan.fetchedAt > 86400) return empty;
   const rs = { minProfitKop: db.num(st.min_profit_kop), minRoiBp: db.num(st.min_roi_bp), depositFeeBp: db.num(st.deposit_fee_bp), withdrawFeeBp: db.num(st.withdraw_fee_bp) };
   // Одинаковые пороги и комиссии у большинства — считаем идеи один раз на скан и курс.
-  const key = [scan.fetchedAt, rs.minProfitKop, rs.minRoiBp, rs.depositFeeBp, rs.withdrawFeeBp, fx.get('EUR')?.id ?? 0, fx.get('USD')?.id ?? 0].join('|');
+  // Для одного скана Steam-цен может только становиться меньше по мере истечения срока.
+  const freshSteam = scan.entries.reduce((n, e) => n + (hasFreshSteam(e, now) ? 1 : 0), 0);
+  const key = [scan.fetchedAt, freshSteam, rs.minProfitKop, rs.minRoiBp, rs.depositFeeBp, rs.withdrawFeeBp, fx.get('EUR')?.id ?? 0, fx.get('USD')?.id ?? 0].join('|');
   let r = m.recs.get(key);
-  if (!r) { r = buildRecs(scan.entries, fx, rs); if (m.recs.size > 30) m.recs.clear(); m.recs.set(key, r); }
+  if (!r) { r = buildRecs(scan.entries, fx, rs, now); if (m.recs.size > 30) m.recs.clear(); m.recs.set(key, r); }
   const bal = pre ? pre.bal : st.recs_by_balance === '1' ? await steamBalanceFor(d, tid, st, now) : null;
   const limitKop = steamBuyLimit(bal, st);
   const split = splitByBalance(r.deals, limitKop), splitT = splitByBalance(r.trends, limitKop);
   const pages = await loadSkinportPages(d, [...r.deals, ...r.trends].filter((x) => x.buyAt === 'skinport' || x.sellAt === 'skinport').map((x) => x.name).slice(0, 200));
   const dto = (x: Rec): RecDto => ({ ...recDto(x, pages), fitsBalance: limitKop !== null && x.payKop <= limitKop });
   // Баланс Steam вписан — подсказываем, куда его потратить (без гарантии прибыли).
-  const spend = limitKop !== null && limitKop >= SPEND_MIN_KOP ? spendIdeas(scan.entries, limitKop) : [];
+  const spend = limitKop !== null && limitKop >= SPEND_MIN_KOP ? spendIdeas(scan.entries.map((e) => withoutStaleSteam(e, now)), limitKop) : [];
   return { fetchedAt: scan.fetchedAt, scanned: scan.entries.length, stale: now - scan.fetchedAt > 2 * 3600, deals: split.shown.map(dto), trends: splitT.shown.map(dto), hidden: [...split.hidden, ...splitT.hidden].map(dto), limitKop, spend };
 }
 /** Баланс Steam для приложения (шапка, окно баланса). byBalance — галочка (действует только при вписанном балансе). */
@@ -321,7 +323,7 @@ async function adviceFor(d: D1Database, tid: number, now: number, items: { id: n
       historyDays: a ? (now - a.first) / 86400 : 0,
       liquidity: classifyLiquidity({ steamSales24h: g('steam', 'median_24h')?.volume ?? null, skinportSales7d: g('skinport', 'sale_median_7d')?.volume ?? null, activeListings: null }).cls,
       uniquePriced: p.uniquePriced,
-      deal: deal && deal.spread_kop !== null && deal.buy_kop !== null && deal.proceeds_kop !== null
+      deal: g('steam', 'lowest_listing')?.price_kop && deal && deal.spread_kop !== null && deal.buy_kop !== null && deal.proceeds_kop !== null
         ? { spreadKop: deal.spread_kop, buyKop: deal.buy_kop, buySource: deal.buy_source ?? '', proceedsKop: deal.proceeds_kop, priority: deal.priority } : null,
       lot: openQ > 0 ? { openQty: openQ, costPerUnitKop: Math.round(cost / openQ), targetKop: myLots.find((l) => l.target_sell_kop)?.target_sell_kop ?? null } : null,
       minRoiBp: db.num(s.min_roi_bp), minProfitKop: db.num(s.min_profit_kop),
@@ -708,13 +710,16 @@ async function appApi(req: Request, env: Env, now: number, tid: number, rawDb?: 
         items: w.map((x) => {
           const q = quotes.get(x.item_id) ?? [];
           const g = (s: string, t: string) => q.find((y) => y.source === s && y.price_type === t);
-          const low = g('steam', 'lowest_listing');
+          const ev = steamEvidence(q, null, null, now);
+          const last = g('steam', 'lowest_listing');
+          const low = ev.listing ? last : null;
           const hist = histBy.get(x.item_id) ?? [];
           const ref = [...hist].reverse().find((hh) => hh.observed_at <= now - 24 * 3600) ?? hist[0];
           const ch = ref?.price_minor && low?.price_minor ? Math.trunc(((low.price_minor - ref.price_minor) * 10000) / ref.price_minor) : null;
           return {
             watchId: x.id, itemId: x.item_id, name: x.market_hash_name, category: x.category, source: x.source, categoryRu: CATEGORY_RU[x.category as 'case'] ?? x.category,
-            steamLowKop: low?.price_kop ?? null, steamMedKop: g('steam', 'median_24h')?.price_kop ?? null, sales24h: g('steam', 'median_24h')?.volume ?? null,
+            steamLowKop: ev.listing?.kop ?? null, steamMedKop: ev.median24h?.kop ?? null, sales24h: ev.median24h?.volume ?? null,
+            steamStaleAt: ev.stale.includes('lowest_listing') ? last?.fetched_at ?? null : null,
             skinportKop: g('skinport', 'lowest_listing')?.price_kop ?? null, skinportQty: g('skinport', 'lowest_listing')?.quantity ?? null,
             change24hBp: ch, targetKop: x.target_buy_kop, updatedAt: low?.fetched_at ?? null, advice: adv.get(x.item_id) ?? null, img: imgs.get(x.market_hash_name) ?? null,
             steamAvgKop: null, // средние прайса как сумму не показываем (завышены)
@@ -788,7 +793,8 @@ async function appApi(req: Request, env: Env, now: number, tid: number, rawDb?: 
       const g = (src: string, t: string) => quotes.find((x) => x.source === src && x.price_type === t) ?? null;
       const ser = (src: string, t: string) => rows.results.filter((r) => r.source === src && r.price_type === t).map((r) => ({ t: r.observed_at, v: r.price_kop })).reverse();
       const p = parseMarketHashName(item.market_hash_name);
-      const liq = classifyLiquidity({ steamSales24h: g('steam', 'median_24h')?.volume ?? null, skinportSales7d: g('skinport', 'sale_median_7d')?.volume ?? null, activeListings: null });
+      const ev = steamEvidence(quotes, null, null, now);
+      const liq = classifyLiquidity({ steamSales24h: ev.median24h?.volume ?? null, skinportSales7d: g('skinport', 'sale_median_7d')?.volume ?? null, activeListings: null });
       const st = stats(ser('steam', 'lowest_listing').map((x) => ({ at: x.t, minor: x.v, currency: 'UAH', volume: null })));
       const watch = (await db.listWatch(d, tid)).find((w) => w.item_id === itemId) ?? null;
       const bt = backtest(ser('skinport', 'lowest_listing'), ser('steam', 'lowest_listing'), ser('steam', 'median_24h'), {
@@ -820,7 +826,8 @@ async function appApi(req: Request, env: Env, now: number, tid: number, rawDb?: 
       return json({
         ok: true,
         item: { id: item.id, name: item.market_hash_name, img: (await imagesFor(d, [item.market_hash_name])).get(item.market_hash_name) ?? null, category: p.category, categoryRu: CATEGORY_RU[p.category], stattrak: p.stattrak, souvenir: p.souvenir, uniquePriced: p.uniquePriced },
-        quotes: { steamLow: q(g('steam', 'lowest_listing')), steamMed: q(g('steam', 'median_24h')), skinport: q(g('skinport', 'lowest_listing')), skinportSales7d: q(g('skinport', 'sale_median_7d')), csfloat: q(g('csfloat', 'listing')) },
+        steamLast: ev.stale.includes('lowest_listing') ? q(g('steam', 'lowest_listing')) : null,
+        quotes: { steamLow: ev.listing ? q(g('steam', 'lowest_listing')) : null, steamMed: ev.median24h ? q(g('steam', 'median_24h')) : null, skinport: q(g('skinport', 'lowest_listing')), skinportSales7d: q(g('skinport', 'sale_median_7d')), csfloat: q(g('csfloat', 'listing')) },
         liquidity: { cls: liq.cls, ru: LIQUIDITY_RU[liq.cls], perDay: liq.salesPerDay, basis: liq.basis },
         series: { steamLow: ser('steam', 'lowest_listing'), steamMed: ser('steam', 'median_24h'), skinport: ser('skinport', 'lowest_listing'), ...siteSeries }, sitesSince,
         stats: st, days, watchId: watch?.id ?? null, targetKop: watch?.target_buy_kop ?? null, advice, avg7Kop: avg7, steamAvg,
@@ -1183,7 +1190,8 @@ async function appApi(req: Request, env: Env, now: number, tid: number, rawDb?: 
       if (item) {
         const [q, sa] = await Promise.all([quotesChunked(d, [item.id]), steamAvgFor(d, [item.id])]);
         const ev = steamEvidence(q.get(item.id) ?? [], sa.get(item.id), usd, now);
-        const mv = marketValue(ev, siteMedianKop(list.filter((x) => x.kind === 'listing' && x.group !== 'steam').map((x) => x.kop)));
+        // Строка Steam Market содержит только данные Steam, а не расчёт по внешним площадкам.
+        const mv = marketValue(ev);
         steamStatus = ev.status;
         if (mv) steam = { kop: mv.kop, live: mv.basis === 'listing' || mv.basis === 'median24h', basis: mv.basis, status: ev.status, prices: { listing: ev.listing, buyOrder: ev.buyOrder, median24h: ev.median24h, avg: ev.avg } };
       }

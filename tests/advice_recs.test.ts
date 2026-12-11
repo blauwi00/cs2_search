@@ -175,3 +175,10 @@ test('больше 90 предметов: цены и подсказки при�
   assert.equal(w.items.length, 120);
   assert.ok(w.items.every((x: { steamLowKop: number; advice: unknown }) => x.steamLowKop === 1000 && x.advice), 'у всех 120 есть цена и подсказка');
 });
+
+test('рекомендации: свежесть скана не продлевает жизнь отдельной котировки Steam', () => {
+  const steam = { lowestKop: 60000, medianKop: 60000, volume24h: 100, at: NOW - 6 * 3600 };
+  const e = entry({ s7: { median: 1000, volume: 300 }, steam, at: NOW });
+  assert.ok(buildRecs([e], FX, S, NOW).deals.some((x) => x.sellAt === 'steam'));
+  assert.ok(buildRecs([e], FX, S, NOW + 1).deals.every((x) => x.sellAt !== 'steam' && x.buyAt !== 'steam'));
+});

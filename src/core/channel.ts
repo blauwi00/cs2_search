@@ -87,7 +87,7 @@ export function buildPost(slot: Slot, entries: ScanEntry[], fx: Map<Currency, Fx
 export interface CardRow { name: string; bp: number; kop: number | null }
 export function buildPostLead(slot: Slot, entries: ScanEntry[], fx: Map<Currency, FxRate>, now: number): { text: string; lead: string | null; up?: CardRow[]; down?: CardRow[] } | null {
   if (slot === 'ideas') {
-    const { deals } = buildRecs(entries, fx, { minProfitKop: 2000, minRoiBp: 800, depositFeeBp: 0, withdrawFeeBp: 0, minHeldSec: HELD_SEC });
+    const { deals } = buildRecs(entries, fx, { minProfitKop: 2000, minRoiBp: 800, depositFeeBp: 0, withdrawFeeBp: 0, minHeldSec: HELD_SEC }, now);
     const top = deals.slice(0, 3);
     if (!top.length) return null;
     const lines = [hook(`Идея дня: ${esc(top[0].name)}, чистыми ${plus(top[0].profitKop!)}`), ''];
@@ -96,7 +96,7 @@ export function buildPostLead(slot: Slot, entries: ScanEntry[], fx: Map<Currency
     return { text: lines.join('\n'), lead: top[0].name };
   }
   if (slot === 'trends') {
-    const { trends } = buildRecs(entries, fx, { minProfitKop: 2000, minRoiBp: 800, depositFeeBp: 0, withdrawFeeBp: 0 });
+    const { trends } = buildRecs(entries, fx, { minProfitKop: 2000, minRoiBp: 800, depositFeeBp: 0, withdrawFeeBp: 0 }, now);
     const top = trends.slice(0, 5);
     if (!top.length) return null;
     const lines = [hook(`За неделю сильнее всех выросли: ${esc(top[0].name)} ${pct(top[0].trendBp ?? 0)}`), ''];

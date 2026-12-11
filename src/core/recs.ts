@@ -10,7 +10,7 @@ import { toKop, type FxRate } from '../currency/nbu.ts';
 import { parseSteamPriceString } from '../utils/money.ts';
 import type { Currency } from '../types/market.ts';
 import { formatUah } from '../utils/money.ts';
-import { AVG_DOUBT_RATIO } from './evidence.ts';
+import { AVG_DOUBT_RATIO, LIVE_MAX_AGE_SEC } from './evidence.ts';
 import { pumpCheck, type Pump } from './pump.ts';
 
 export type Market = 'steam' | 'skinport' | 'csgomarket' | 'waxpeer' | 'lisskins';
@@ -240,10 +240,19 @@ export function scanPump(e: ScanEntry): Pump | null {
   });
 }
 
-export function buildRecs(entries: ScanEntry[], fx: Map<Currency, FxRate>, s: RecSettings): { deals: Rec[]; trends: Rec[] } {
+export function hasFreshSteam(e: ScanEntry, now: number): boolean {
+  return !!e.steam && e.steam.at > 0 && now - e.steam.at <= LIVE_MAX_AGE_SEC;
+}
+
+export function withoutStaleSteam(e: ScanEntry, now: number): ScanEntry {
+  return e.steam && !hasFreshSteam(e, now) ? { ...e, steam: null } : e;
+}
+
+export function buildRecs(entries: ScanEntry[], fx: Map<Currency, FxRate>, s: RecSettings, now?: number): { deals: Rec[]; trends: Rec[] } {
   const deals: Rec[] = [];
   const trends: Rec[] = [];
-  for (const e of entries) {
+  for (const entry of entries) {
+    const e = now === undefined ? entry : withoutStaleSteam(entry, now);
     if (parseMarketHashName(e.name).uniquePriced) continue; // цена зависит от паттерна — общая цена ненадёжна
     if (scanPump(e)) continue; // похоже на разгон цены — не советуем покупать на пике
     const { sales7, refKop, buys, sells } = marketSides(e, fx, s);

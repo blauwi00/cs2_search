@@ -1,6 +1,6 @@
 // Контент, которого нет на сайтах с ценами: честная история идей бота, итог недели и обновления CS2.
 
-import { buildRecs, HELD_SEC, marketSides, MARKETS, type Market, type ScanEntry } from './recs.ts';
+import { buildRecs, HELD_SEC, marketSides, withoutStaleSteam, MARKETS, type Market, type ScanEntry } from './recs.ts';
 import type { FxRate } from '../currency/nbu.ts';
 import type { Currency } from '../types/market.ts';
 import { warsawDate } from '../utils/time.ts';
@@ -21,7 +21,7 @@ export async function ensureTodayIdeas(d: D1Database, entries: ScanEntry[] | nul
   const day = warsawDate(now);
   const have = (await d.prepare('SELECT * FROM idea_log WHERE day = ? ORDER BY profit_kop DESC').bind(day).all<IdeaRow>()).results;
   if (have.length || !entries?.length) return have;
-  const top = buildRecs(entries, fx, { ...IDEA_SETTINGS, minHeldSec: HELD_SEC }).deals.slice(0, IDEAS_PER_DAY);
+  const top = buildRecs(entries, fx, { ...IDEA_SETTINGS, minHeldSec: HELD_SEC }, now).deals.slice(0, IDEAS_PER_DAY);
   if (!top.length) return [];
   await d.batch(top.map((r) => d.prepare(
     `INSERT INTO idea_log (day, name, buy_at, sell_at, pay_kop, sell_kop, get_kop, profit_kop, roi_bp, wallet, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -53,7 +53,7 @@ export function checkStmts(d: D1Database, pending: IdeaRow[], entries: ScanEntry
   for (const r of pending) {
     if (now - r.created_at < CHECK_AFTER - 4 * 3600) continue;
     const e = by.get(r.name);
-    const sell = e ? marketSides(e, fx, IDEA_SETTINGS).sells.find((s) => s.m === r.sell_at) : undefined;
+    const sell = e ? marketSides(withoutStaleSteam(e, now), fx, IDEA_SETTINGS).sells.find((s) => s.m === r.sell_at) : undefined;
     if (!sell) {
       if (now - r.created_at > CHECK_GIVE_UP) out.push(d.prepare(`UPDATE idea_log SET checked_at = ?, outcome = 'gone' WHERE id = ?`).bind(now, r.id));
       continue;

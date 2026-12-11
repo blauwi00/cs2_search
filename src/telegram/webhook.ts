@@ -477,7 +477,7 @@ function donorTopButton(shown: boolean) {
 export async function bestIdeaLine(h: H): Promise<string> {
   const [scan, fx, st] = await Promise.all([loadScan(h.d), db.loadLatestFx(h.d), db.getSettings(h.d, h.uid)]);
   if (!scan || h.now - scan.fetchedAt > 86400) return '';
-  const r = buildRecs(scan.entries, fx, { minProfitKop: db.num(st.min_profit_kop), minRoiBp: db.num(st.min_roi_bp), depositFeeBp: db.num(st.deposit_fee_bp), withdrawFeeBp: db.num(st.withdraw_fee_bp) }).deals[0];
+  const r = buildRecs(scan.entries, fx, { minProfitKop: db.num(st.min_profit_kop), minRoiBp: db.num(st.min_roi_bp), depositFeeBp: db.num(st.deposit_fee_bp), withdrawFeeBp: db.num(st.withdraw_fee_bp) }, h.now).deals[0];
   if (!r || r.profitKop === null || r.getKop === null) return '';
   return `🔥 <b>Лучшая идея сейчас:</b> ${esc(r.name)}\nкупи на ${MARKETS[r.buyAt].name} за ${formatUah(r.payKop)} → продай на ${MARKETS[r.sellAt].name} → получишь ${formatUah(r.getKop)} (<b>+${formatUah(r.profitKop)}</b>)\n\n`;
 }

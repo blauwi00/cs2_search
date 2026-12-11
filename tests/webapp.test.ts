@@ -157,3 +157,41 @@ test('покупка в другой валюте: курс НБУ на дату
     assert.equal(lot(c.id).buy_price_kop, 5000);
   } finally { g.fetch = orig; }
 });
+
+test('Steam card, watchlist and comparison never pass stale or another market’s quote off as Steam', async () => {
+  const d = migratedDb();
+  const env = testEnv(d);
+  const name = 'Revolution Case';
+  assert.equal((await call(env, 'watch', { method: 'POST', body: { name } })).status, 200);
+  const item = d.db.prepare('SELECT id FROM items WHERE market_hash_name = ?').get(name)!;
+  const add = d.db.prepare(`INSERT INTO market_quotes (item_id, source, price_type, price_minor, currency, price_kop, fetched_at, quality, volume)
+    VALUES (?, 'steam', ?, ?, 'UAH', ?, ?, 'ok', ?)`);
+  add.run(Number(item.id), 'lowest_listing', 700, 700, NOW - 8 * 86400, null);
+  add.run(Number(item.id), 'median_24h', 534, 534, NOW - 8 * 86400, 25);
+  d.db.prepare('INSERT INTO site_prices (name, json, updated_at) VALUES (?, ?, ?)').run(name, '{"skinport":11}', NOW);
+  d.db.exec("INSERT INTO exchange_rates (base, quote, rate_micro, rate_date, source, fetched_at) VALUES ('USD', 'UAH', 45000000, '2026-11-04', 'nbu', 1793793600)");
+  const { setMetaStmt } = await import('../src/core/channel.ts');
+  await setMetaStmt(env.DB, 'site_src_at', JSON.stringify({ skinport: NOW })).run();
+  const pricePath = 'prices?name=' + encodeURIComponent(name);
+  const card = (await call(env, 'item/' + item.id)).body;
+  assert.equal((card.quotes as Record<string, unknown>).steamLow, null);
+  assert.equal((card.quotes as Record<string, unknown>).steamMed, null);
+  assert.equal((card.steamLast as { at: number; kop: number }).at, NOW - 8 * 86400);
+  assert.equal((card.steamLast as { kop: number }).kop, 700);
+  const watch = ((await call(env, 'watch')).body.items as Record<string, unknown>[])[0]!;
+  assert.equal(watch.steamLowKop, null);
+  assert.equal(watch.steamMedKop, null);
+  assert.equal(watch.sales24h, null);
+  assert.equal(watch.change24hBp, null);
+  const compare = (await call(env, pricePath)).body;
+  assert.equal(compare.steam, null, 'Skinport is not a Steam quote');
+  assert.equal((compare.sites as { key: string }[])[0]?.key, 'skinport');
+
+  d.db.prepare("UPDATE market_quotes SET fetched_at = ? WHERE price_type = 'lowest_listing'").run(NOW - 6 * 3600);
+  const freshCard = (await call(env, 'item/' + item.id)).body;
+  assert.equal((freshCard.quotes as { steamLow: { kop: number } }).steamLow.kop, 700);
+  assert.equal(freshCard.steamLast, null);
+  const freshCompare = (await call(env, pricePath)).body;
+  assert.equal((freshCompare.steam as { basis: string; kop: number }).basis, 'listing');
+  assert.equal((freshCompare.steam as { kop: number }).kop, 700);
+});

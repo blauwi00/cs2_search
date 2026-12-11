@@ -225,3 +225,64 @@ test('Mini App: pending stock is not sold; confirming it requires an explicit am
   assert.equal((await call(env, pending, {method: 'POST', body: {receivedKop: null}})).status, 400);
   assert.equal((await call(env, pending, {method: 'POST', body: {receivedKop: 900}})).status, 200);
 });
+
+test('Steam inventory keeps external-only prices out of Steam wallet and profit', async () => {
+  const d = migratedDb();
+  const env = testEnv(d);
+  await call(env, 'summary');
+  const name = 'Revolution Case';
+  const db = await import('../src/storage/db.ts');
+  const item = await db.upsertItem(env.DB, name, NOW);
+  d.db.prepare("UPDATE users SET steam_id = '76561198000000000', inv_status = 'ok', inv_synced_at = ? WHERE telegram_id = ?").run(NOW, ADMIN);
+  d.db.prepare('INSERT INTO steam_inventory (telegram_id,item_id,qty,marketable,tradable) VALUES (?,?,2,1,1)').run(ADMIN, item.id);
+  d.db.prepare('INSERT INTO site_prices (name,json,updated_at) VALUES (?,?,?)').run(name, JSON.stringify({ skinport: 10 }), NOW);
+  d.db.prepare("INSERT INTO exchange_rates (base, quote, rate_micro, rate_date, source, fetched_at) VALUES ('USD', 'UAH', 45000000, '2026-11-04', 'nbu', ?)").run(NOW);
+  const out = await call(env, 'steam');
+  assert.equal(out.status, 200);
+  assert.equal(out.body.totalKop, 0);
+  assert.equal(out.body.totalNetKop, 0);
+  assert.equal(out.body.noDataCount, 1);
+  const x = (out.body.items as { cashQuoteKop: number | null; priceKop: number | null; netKop: number | null; potentialKop: number | null }[])[0];
+  assert.ok(x.cashQuoteKop);
+  assert.equal(x.priceKop, null);
+  assert.equal(x.netKop, null);
+  assert.equal(x.potentialKop, null);
+});
+
+test('older Steam inventory is eligible for a refresh but a pending sync is not duplicated', async () => {
+  const d = migratedDb();
+  const env = testEnv(d);
+  await call(env, 'summary');
+  const steam = () => call(env, 'steam');
+  const save = d.db.prepare("UPDATE users SET steam_id = '76561198000000000', inv_status = 'ok', inv_synced_at = ?, inv_requested_at = ? WHERE telegram_id = ?");
+  save.run(NOW - 86401, NOW - 86402, ADMIN);
+  assert.equal((await steam()).body.refreshSuggested, true);
+  save.run(NOW - 86401, NOW - 600, ADMIN);
+  assert.equal((await steam()).body.refreshSuggested, false);
+  assert.equal((await call(env, 'steam/refresh', {method:'POST', body:{auto:true}})).body.updated, false);
+  save.run(NOW - 100, NOW - 101, ADMIN);
+  assert.equal((await steam()).body.refreshSuggested, false);
+});
+
+test('a journal sale cannot precede purchase of its lot', async () => {
+  const env = testEnv(migratedDb());
+  const buy = await call(env, 'inventory', {method:'POST', body:{name:'Killowatt Case', qty:2, date:'2026-11-03', priceKop: 800, platform:'steam'}});
+  assert.equal(buy.status, 200);
+  const sale = await call(env, 'inventory/' + buy.body.id + '/sell', {method:'POST', body:{qty:1, date:'2026-11-01', priceKop:1000, platform:'steam'}});
+  assert.equal(sale.status, 400);
+  assert.equal(((await call(env, 'trades')).body.sales as unknown[]).length, 0);
+});
+
+test('case-opening journal separates payouts and keeps listed but unsold drops visible', async () => {
+  const env = testEnv(migratedDb());
+  const buy = await call(env, 'inventory', {method:'POST', body:{name:'Revolution Case', qty:3, date:'2026-11-02', priceKop:500, platform:'caseopen'}});
+  assert.equal(buy.status, 200);
+  const sell = 'inventory/' + buy.body.id + '/sell';
+  for (const body of [
+    {qty:1, priceKop:1000, platform:'steam', receivedKop:850},
+    {qty:1, priceKop:1100, platform:'skinport', receivedKop:1000},
+    {qty:1, priceKop:1200, platform:'skinport', receivedKop:1100, pending:true},
+  ]) assert.equal((await call(env,sell,{method:'POST',body})).status,200);
+  const stats=(await call(env,'inventory')).body.caseOpen as { soldSteamKop: number; soldCashKop: number; pendingQty: number; valueKop: number; };
+  assert.deepEqual([stats.soldSteamKop, stats.soldCashKop, stats.pendingQty,stats.valueKop], [850,1000,1,0]);
+});

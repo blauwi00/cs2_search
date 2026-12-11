@@ -232,16 +232,20 @@ async function lockedLots(d: D1Database, tid: number, now: number): Promise<{ lo
  * Открытия кейсов на сайтах — отдельный итог: сколько потрачено на открытия и сколько стоит выпавшее
  * (что ещё лежит — по оценке Steam после комиссии; что продано — по записанным продажам).
  */
-function caseOpenStats(allT: T.TradeRow[], allS: { trade_id: number; received_kop: number }[], lots: { platform: string; valueKop: number | null; openQty: number }[]): { count: number; spentKop: number; valueKop: number; soldKop: number; noPrice: number } | null {
+function caseOpenStats(allT: T.TradeRow[], allS: T.SaleRow[], lots: { platform: string; valueKop: number | null; openQty: number }[], pending: Map<number, number>) {
   const mine = allT.filter((t) => t.buy_platform === 'caseopen');
   if (!mine.length) return null;
   const ids = new Set(mine.map((t) => t.id));
+  const sold = allS.filter((x) => ids.has(x.trade_id));
   const open = lots.filter((l) => l.platform === 'caseopen' && l.openQty > 0);
   return {
     count: mine.reduce((n, t) => n + t.quantity, 0),
     spentKop: mine.reduce((n, t) => n + t.buy_price_kop * t.quantity + t.buy_fee_kop, 0),
     valueKop: open.reduce((n, l) => n + (l.valueKop ?? 0), 0),
-    soldKop: allS.filter((x) => ids.has(x.trade_id)).reduce((n, x) => n + x.received_kop, 0),
+    soldKop: sold.reduce((n, x) => n + x.received_kop, 0), // Legacy Mini App compatibility only.
+    soldSteamKop: sold.filter(x => x.wallet === 'steam_wallet').reduce((n, x) => n + x.received_kop, 0),
+    soldCashKop: sold.filter(x => x.wallet !== 'steam_wallet').reduce((n, x) => n + x.received_kop, 0),
+    pendingQty: mine.reduce((n, t) => n + (pending.get(t.id) ?? 0), 0),
     noPrice: open.filter((l) => l.valueKop == null).length,
   };
 }
@@ -426,6 +430,10 @@ async function recordSaleRow(d: D1Database, tid: number, r: { itemId: number; na
   return { resultKop, recorded: true, recordedQty: qty };
 }
 
+function staleSteamInventory(u: { inv_status: string | null; inv_synced_at: number | null; inv_requested_at: number | null } | null, now: number): boolean {
+  return !!u && u.inv_status === 'ok' && !!u.inv_synced_at && now - u.inv_synced_at > 86400 && (u.inv_requested_at ?? 0) <= u.inv_synced_at;
+}
+
 async function appApi(req: Request, env: Env, now: number, tid: number, rawDb?: D1Database): Promise<Response> {
   const isAdmin = tid === Number(env.ADMIN_TELEGRAM_ID);
   const userDeals = async (limit: number, order: 'spread' | 'roi' | 'priority' = 'spread') => {
@@ -578,7 +586,8 @@ async function appApi(req: Request, env: Env, now: number, tid: number, rawDb?: 
       const siteKop = await siteKopFor(d, rows.filter((r) => { const e = evs.get(r.item_id)!; return !e.listing && !e.median24h; }).map((r) => r.name), usd, now);
       const items = rows.map((r) => {
         const ev = evs.get(r.item_id)!;
-        const val = marketValue(ev, siteKop.get(r.name));
+        const val = marketValue(ev);
+        const cashQuoteKop = !val ? siteKop.get(r.name) ?? null : null;
         const est = val?.kop ?? null;
         const live = ev.listing;
         const sa = avgs.get(r.item_id);
@@ -602,7 +611,7 @@ async function appApi(req: Request, env: Env, now: number, tid: number, rawDb?: 
         return {
           details, flags, pattern,
           itemId: r.item_id, name: r.name, category: r.category, categoryRu: CATEGORY_RU[r.category as 'case'] ?? r.category, qty: r.qty, marketable: !!r.marketable,
-          img: imgs.get(r.name) ?? null, priceKop: est, live: !!live,
+          img: imgs.get(r.name) ?? null, priceKop: est, cashQuoteKop, live: !!live,
            steamProvider: live && (quotes.get(r.item_id) ?? []).find(q => q.source === 'steam' && q.price_type === 'lowest_listing')?.quality === 'openskin' ? 'OpenSkin' : null,
            basis: val?.basis ?? null, status: ev.status, targetKop: targets.get(r.item_id) ?? null, netKop: net,
           advice: r.marketable ? ownedAdvice(sa, now) : null,
@@ -610,10 +619,11 @@ async function appApi(req: Request, env: Env, now: number, tid: number, rawDb?: 
           // Приоритет 5: рыночная стоимость / после комиссии / себестоимость / потенциальная (не фактическая) прибыль.
           costKop: cost, potentialKop: cost != null && net != null ? net - cost : null,
         };
-      }).sort((a, b) => (b.priceKop ?? 0) * b.qty - (a.priceKop ?? 0) * a.qty);
+      }).sort((a, b) => (b.priceKop ?? b.cashQuoteKop ?? 0) * b.qty - (a.priceKop ?? a.cashQuoteKop ?? 0) * a.qty);
       return json({
         ok: true, linked, steamLinked: linked, steamId: u?.steam_id ?? null, vanity: u?.steam_vanity ?? null, verified: !!u?.steam_verified,
         status: u?.inv_status ?? null, syncedAt: u?.inv_synced_at ?? null, requestedAt: u?.inv_requested_at ?? null,
+        refreshSuggested: linked && staleSteamInventory(u, now),
         // Steam отказал (не отдаёт / «закрыт» ещё не подтверждён) — не «загружаю», а честный текст статуса.
         pending: !!(linked && u?.inv_requested_at && (!u.inv_synced_at || u.inv_requested_at > u.inv_synced_at) && !['blocked', 'private', 'not_found'].includes(u.inv_status ?? '')),
         goneCount: linked ? ((await d.prepare(`SELECT COUNT(*) AS n FROM inv_gone WHERE telegram_id = ? AND status = 'new'`).bind(tid).first<{ n: number }>())?.n ?? 0) : 0,
@@ -639,15 +649,19 @@ async function appApi(req: Request, env: Env, now: number, tid: number, rawDb?: 
       const u = await d.prepare('SELECT inv_requested_at, inv_synced_at, inv_status FROM users WHERE telegram_id = ?').bind(tid).first<{ inv_requested_at: number | null; inv_synced_at: number | null; inv_status: string | null }>();
       if (body.auto === true) {
         // Сама перепроверка при открытии «Моих скинов», если висит отказ Steam (закрыт / не отдаёт): не чаще раза в 10 минут.
-        if (!['private', 'blocked', 'not_found', 'rate_limited'].includes(u?.inv_status ?? '')) return json({ ok: true, updated: false });
-        const chk = await d.prepare(`SELECT value FROM user_settings WHERE telegram_id = ? AND key = 'inv_check'`).bind(tid).first<{ value: string }>();
-        let at = 0; try { at = Number(JSON.parse(chk?.value ?? '{}').at) || 0; } catch { at = 0; }
-        if (now - at < 10 * 60) return json({ ok: true, updated: false });
+        if (!staleSteamInventory(u, now) && !['private', 'blocked', 'not_found', 'rate_limited'].includes(u?.inv_status ?? '')) return json({ ok: true, updated: false });
+        const checks = await d.prepare(`SELECT key,value FROM user_settings WHERE telegram_id = ? AND key IN ('inv_check','inv_retry')`).bind(tid).all<{ key: string; value: string }>();
+        const getAt = (key: string) => { try { return Number(JSON.parse(checks.results.find(r => r.key === key)?.value ?? '{}').at) || 0; } catch { return 0; } };
+        if (now - getAt('inv_check') < 10 * 60 || getAt('inv_retry') > now) return json({ ok: true, updated: false });
       } else {
         const last = Math.max(u?.inv_requested_at ?? 0, u?.inv_synced_at ?? 0);
         if (now - last < 15 * 60) return bad(`Обновлять можно раз в 15 минут — попробуй через ${Math.ceil((15 * 60 - (now - last)) / 60)} мин.`);
       }
-      await d.prepare('UPDATE users SET inv_requested_at = ? WHERE telegram_id = ?').bind(now, tid).run();
+      const queued = await d.prepare(`UPDATE users SET inv_requested_at = ? WHERE telegram_id = ? AND (steam_id IS NOT NULL OR steam_vanity IS NOT NULL)
+        AND COALESCE(inv_requested_at,0) = ? AND COALESCE(inv_requested_at,0) < ?
+        AND (COALESCE(inv_requested_at,0) <= COALESCE(inv_synced_at,0) OR COALESCE(inv_requested_at,0) <= ?)`)
+        .bind(now, tid, u?.inv_requested_at ?? 0, now, now - (body.auto === true ? 10 : 15) * 60).run();
+      if (!(queued.meta.changes ?? 0)) return body.auto === true ? json({ ok: true, updated: false }) : bad('Обновление уже запрошено или Steam не подключён');
       // Сначала — сами, из Worker (сборщику на GitHub Steam часто отвечает 429). Не вышло — очередь сборщика.
       const su = await d.prepare('SELECT steam_id, steam_vanity FROM users WHERE telegram_id = ?').bind(tid).first<{ steam_id: string | null; steam_vanity: string | null }>();
       if (su?.steam_id || su?.steam_vanity) {
@@ -899,7 +913,7 @@ async function appApi(req: Request, env: Env, now: number, tid: number, rawDb?: 
       return json({
         ok: true, realizedSteamKop: rs.realizedSteamKop, realizedCashKop: rs.realizedCashKop, salesCount: rs.sales,
         platforms: PLATFORMS.map((p) => ({ v: p, t: PLATFORM_RU[p] })),
-        lots: lotsOut, caseOpen: caseOpenStats(allT, allS, lotsOut),
+        lots: lotsOut, caseOpen: caseOpenStats(allT, allS, lotsOut, pend),
       });
     }
     if (path === 'inventory' && method === 'POST') {

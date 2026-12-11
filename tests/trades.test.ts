@@ -121,3 +121,32 @@ test('воронка: пришёл из канала → открыл прило
   assert.deepEqual(ch, { came: 2, app: 1, notified: 1, returned7: 1, mature: 2 });
   assert.equal((await funnel(D, NOW, null)).came, 3);
 });
+
+test('одновременное подтверждение двух разных продаж не удаляет второе ожидание', async () => {
+  const { d, db, lot, row, salesN } = setup();
+  const id = await lot(2);
+  const { sellDate: _, ...pending } = sale(id, 1);
+  await T.addPending(db, U, pending);
+  await T.addPending(db, U, pending);
+  const ids = (d.db.prepare('SELECT id FROM pending_sales ORDER BY id').all() as { id: number }[]).map((p) => p.id);
+  const results = await Promise.allSettled(ids.map((p) => T.confirmPending(db, U, p, null, '2026-11-03', 3)));
+  for (const [i, result] of results.entries()) {
+    if (result.status === 'rejected') {
+      assert.ok(d.db.prepare('SELECT id FROM pending_sales WHERE id=?').get(ids[i]));
+      await T.confirmPending(db, U, ids[i], null, '2026-11-03', 4);
+    }
+  }
+  assert.equal(row(id).sold_quantity, 2);
+  assert.equal(salesN(), 2);
+});
+
+test('два удаления одной продажи возвращают в лот только эту продажу', async () => {
+  const { d, db, lot, row, salesN } = setup();
+  const id = await lot(2);
+  await T.addSale(db, U, sale(id, 1));
+  await T.addSale(db, U, sale(id, 1));
+  const sid = (d.db.prepare('SELECT id FROM trade_sales ORDER BY id LIMIT 1').get() as { id: number }).id;
+  assert.deepEqual((await Promise.all([T.deleteSale(db, U, sid, 5), T.deleteSale(db, U, sid, 5)])).sort(), [false, true]);
+  assert.equal(row(id).sold_quantity, 1);
+  assert.equal(salesN(), 1);
+});

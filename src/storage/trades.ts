@@ -108,6 +108,7 @@ export interface NewSale { tradeId: number; quantity: number; sellPriceKop: numb
 export async function addSale(db: D1Database, tid: number, s: NewSale, pendingId: number | null = null): Promise<{ costKop: number; closed: boolean }> {
   const t = await getTrade(db, tid, s.tradeId);
   if (!t) throw new Error('Лот не найден');
+  if (s.sellDate < t.buy_date) throw new Error('Дата продажи не может быть раньше даты покупки');
   const fromPending = pendingId !== null;
   // Штуки, которые «ждут оплаты», второй раз продать нельзя (кроме подтверждения самой ожидающей продажи).
   const left = t.quantity - t.sold_quantity - (fromPending ? 0 : ((await pendingByTrade(db, tid)).get(t.id) ?? 0));
@@ -133,11 +134,12 @@ export async function addSale(db: D1Database, tid: number, s: NewSale, pendingId
     db.prepare(`UPDATE trades SET sold_quantity = sold_quantity + ?, status = ?, updated_at = ? WHERE ${guard}`)
       .bind(s.quantity, closed ? 'closed' : 'open', s.now, ...gArgs),
   ];
-  // Удаляем ожидающую продажу, только если продажа действительно записана (лот вырос ровно на эти штуки).
-  if (fromPending) stmts.push(db.prepare('DELETE FROM pending_sales WHERE id = ? AND telegram_id = ? AND (SELECT sold_quantity FROM trades WHERE id = ?) = ?')
-    .bind(pendingId, tid, s.tradeId, t.sold_quantity + s.quantity));
+  // changes() refers to the UPDATE immediately above, inside the ordered D1 batch.
+  // A concurrent confirmation must never delete a different reservation after a no-op UPDATE.
+  if (fromPending) stmts.push(db.prepare('DELETE FROM pending_sales WHERE id = ? AND telegram_id = ? AND trade_id = ? AND changes() = 1')
+    .bind(pendingId, tid, s.tradeId));
   const res = await db.batch(stmts);
-  if (!(res[0]?.meta?.changes ?? 0)) throw new Error(fromPending ? 'Эта продажа уже подтверждена' : 'Лот изменился — обнови и попробуй ещё раз');
+  if (!(res[0]?.meta?.changes ?? 0)) throw new Error(fromPending ? 'Не удалось подтвердить продажу — обнови список и попробуй снова' : 'Лот изменился — обнови и попробуй ещё раз');
   return { costKop: cost, closed };
 }
 
@@ -208,9 +210,10 @@ export async function deleteSale(db: D1Database, tid: number, saleId: number, no
   const s = await db.prepare('SELECT s.id, s.trade_id, s.quantity FROM trade_sales s JOIN trades t ON t.id = s.trade_id WHERE s.id = ? AND t.telegram_id = ?')
     .bind(saleId, tid).first<{ id: number; trade_id: number; quantity: number }>();
   if (!s) return false;
-  await db.batch([
-    db.prepare('DELETE FROM trade_sales WHERE id = ?').bind(s.id),
-    db.prepare(`UPDATE trades SET sold_quantity = MAX(0, sold_quantity - ?), status = 'open', updated_at = ? WHERE id = ? AND telegram_id = ?`).bind(s.quantity, now, s.trade_id, tid),
+  const [, removed] = await db.batch([
+    db.prepare(`UPDATE trades SET sold_quantity = MAX(0, sold_quantity - ?), status = 'open', updated_at = ? WHERE id = ? AND telegram_id = ?
+      AND EXISTS (SELECT 1 FROM trade_sales WHERE id = ? AND trade_id = trades.id)`).bind(s.quantity, now, s.trade_id, tid, s.id),
+    db.prepare('DELETE FROM trade_sales WHERE id = ? AND trade_id = ?').bind(s.id, s.trade_id),
   ]);
-  return true;
+  return (removed?.meta?.changes ?? 0) > 0;
 }

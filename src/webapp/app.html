@@ -1528,7 +1528,7 @@ function inventory() {
     bindSteamBlock(st);
     if (st && st.items) fxDecor(st.items.map(function (x) { return x.img; }));
     // Висит отказ Steam («закрыт», «не отдаёт») — бот сам перепроверяет при открытии вкладки (сервер — не чаще раза в 10 мин).
-    if (st && st.linked && /^(private|blocked|not_found|rate_limited)$/.test(st.status || '') && !state.invAuto) {
+    if (st && st.linked && (st.refreshSuggested || /^(private|blocked|not_found|rate_limited)$/.test(st.status || '')) && !state.invAuto) {
       state.invAuto = true;
       api('steam/refresh', { method: 'POST', body: { auto: true } }).then(function (r) { if (state.tab === 'inv' && (r.updated || r.msg)) { if (r.updated) toast(r.msg || 'Инвентарь обновлён'); inventory(); } }).catch(function () {});
     }
@@ -1560,11 +1560,14 @@ function trades() {
           stat('Если продать сейчас', r.lots.length ? '<span data-cnt="' + val + '">' + uahShort(val) + '</span>' : '—', r.lots.length ? (unk ? 'без цены: ' + unk : '<span class="' + cls(val - cost) + '">' + uah(val - cost, true) + '</span> к цене покупки') : 'нет покупок') + '</div>';
       }
       if (r.caseOpen) {
-        var co = r.caseOpen, got = co.valueKop + co.soldKop, res = got - co.spentKop;
+        var co = r.caseOpen;
         h += '<div class="card"><div style="font-weight:700;margin-bottom:4px">🎰 Открытия кейсов на сайтах</div>' +
           kv('Потрачено на открытия', uah(co.spentKop) + '<div class="mut" style="font-size:12px;font-weight:400">' + co.count + ' шт.</div>') +
-          kv('Выпало на', uah(got) + '<div class="mut" style="font-size:12px;font-weight:400">' + (co.soldKop ? 'продано ' + uahShort(co.soldKop) + ' + ' : '') + 'лежит ≈ ' + uahShort(co.valueKop) + ' (Steam, после 15%)' + (co.noPrice ? ' · без цены: ' + co.noPrice : '') + '</div>') +
-          kv('Итог', '<span class="' + cls(res) + '">' + uah(res, true) + (co.spentKop ? ' (' + pct(Math.round(res * 10000 / co.spentKop)) + ')' : '') + '</span>') + '</div>';
+          kv('Получено деньгами', uah(co.soldCashKop || 0)) +
+          kv('Получено на баланс Steam', uah(co.soldSteamKop || 0)) +
+          kv('Оценка оставшихся в Steam', co.valueKop ? '≈ ' + uah(co.valueKop) : '—') +
+          (co.pendingQty ? kv('Выставлено, пока не продано', co.pendingQty + ' шт.') : '') +
+          (co.noPrice ? '<div class="mut">Без цены Steam: ' + co.noPrice + ' поз.</div>' : '') + '</div>';
       }
       h += '<button class="btn" id="add" style="margin:0 0 12px">Добавить покупку</button>';
       h += r.lots.length ? r.lots.map(function (l) {
@@ -1601,7 +1604,7 @@ function steamBlock(st) {
   }
   var who = st.steamId ? 'Steam …' + st.steamId.slice(-6) : 'профиль ' + esc(st.vanity || '');
   h += '<div class="card" style="display:flex;align-items:center;gap:10px"><div style="flex:1"><div style="font-weight:700">' + (st.verified ? '✅ ' : '') + who + '</div><div class="mut" style="font-size:13px">' +
-    (st.pending ? '⏳ Загружаю инвентарь — до ~10 минут' : st.syncedAt ? 'Обновлено ' + ago(st.syncedAt) : '') + '</div></div>' +
+    (st.pending ? '⏳ Обновление запрошено' + (st.requestedAt ? ' ' + ago(st.requestedAt) : '') : st.syncedAt ? 'Обновлено ' + ago(st.syncedAt) : '') + '</div></div>' +
     '<button class="btn sec2" id="st-ref" style="width:auto;margin:0;padding:8px 12px">Обновить</button></div>';
   var snapshotOld = st.syncedAt && Date.now() / 1000 - st.syncedAt > 86400;
   if (snapshotOld) h += '<div class="note">⚠️ Сохранённая копия инвентаря. Список мог измениться: нажми «Обновить» или сверь его в Steam.</div>';
@@ -1612,14 +1615,14 @@ function steamBlock(st) {
   if (st.goneCount) h += '<div class="note" id="st-gone" style="cursor:pointer">📦 Пропало из инвентаря: ' + st.goneCount + ' — записать продажи можно в «Продажи» (вкладка выше) ›</div>';
   if (st.items.length) {
     h += histCardHtml(st.history);
-    h += '<div class="grid2">' + stat('Стоит в Steam', '≈ ' + siteMoney(st.totalKop, 'steam', true), 'по ценам Steam') + stat('Если продать', '≈ ' + siteMoney(st.totalNetKop, 'steam', true), 'на баланс, после 15%') + '</div>';
+    h += '<div class="grid2">' + stat('Оценка в Steam', st.totalKop > 0 ? '≈ ' + siteMoney(st.totalKop, 'steam', true) : '—', st.noDataCount ? 'не учтено позиций: ' + st.noDataCount : 'по ценам Steam') + stat('Если продать в Steam', st.totalNetKop > 0 ? '≈ ' + siteMoney(st.totalNetKop, 'steam', true) : '—', 'на баланс после комиссии') + '</div>';
     h += st.items.slice(0, 60).map(function (x) {
       var nm = splitName(x.name);
       return '<div class="row" data-sinv="' + x.itemId + '">' + pic(x.img, ICON[x.category] || '🎒') + '<div class="m"><div class="n">' + esc(nm.base) + '</div><div class="d">' + (nm.wear ? esc(nm.wear) + ' · ' : '') + '×' + x.qty + (x.targetKop ? ' · 🎯 ' + uahShort(x.targetKop) : '') + (x.marketable ? '' : ' · нельзя продать на ТП') + (x.flags && x.flags.length ? ' · <span style="color:var(--amber)">' + esc(x.flags.join(' · ')) + '</span>' : '') + '</div></div>' +
-        '<div class="r"><div class="big">' + (x.priceKop ? (x.live ? '' : '≈ ') + siteMoney(x.priceKop, 'steam', true) : '<span class="mut" style="font-size:12px;font-weight:500">нет актуальных<br>данных</span>') + '</div><div style="margin-top:3px">' + (x.advice ? actPill(x.advice) : '') + '</div></div></div>';
+        '<div class="r"><div class="big">' + (x.priceKop ? (x.live ? '' : '≈ ') + siteMoney(x.priceKop, 'steam', true) : x.cashQuoteKop ? '<span class="mut">≈ ' + uahShort(x.cashQuoteKop) + '<br><small>внешние площадки</small></span>' : '<span class="mut" style="font-size:12px;font-weight:500">нет актуальных<br>данных</span>') + '</div><div style="margin-top:3px">' + (x.advice ? actPill(x.advice) : '') + '</div></div></div>';
     }).join('');
     if (st.items.length > 60) h += '<div class="note">Показаны 60 самых дорогих из ' + st.items.length + '.</div>';
-    h += '<details class="more"><summary><span class="chev">›</span> Как считаются цены</summary><div class="note">«≈» — цена объявлений на площадках (CSFloat, Buff163, Skinport, Waxpeer), если живой цены Steam нет.' + (st.noDataCount ? ' Без актуальных данных: ' + st.noDataCount + ' — в сумму не входят.' : '') + ' Нажми на предмет — цены подробно и за сколько выставить.</div></details>';
+    h += '<details class="more"><summary><span class="chev">›</span> Как считаются цены</summary><div class="note">Цены внешних площадок показаны отдельно. Они не входят в оценку Steam и не означают, сколько придёт на баланс.' + (st.noDataCount ? ' Без актуальных данных: ' + st.noDataCount + ' — в сумму не входят.' : '') + ' Нажми на предмет — цены подробно и за сколько выставить.</div></details>';
   } else if (!st.pending && st.status === 'ok' && !(st.locked && st.locked.length)) h += '<div class="card mut">В инвентаре CS2 нет предметов.</div>';
   h += lockedHtml(st.locked || []);
   return h;
@@ -1752,7 +1755,7 @@ function steamPricesHtml(p) {
     '</div><div class="note">Объявление — по чём сейчас можно купить. Ордер — по чём сейчас готовы купить у тебя. Медиана и средние — по чём продавали раньше; это не предложение.</div></details>';
 }
 function valueCard(x) {
-  if (!x.priceKop) return '<div class="card"><div style="font-weight:700">Нет актуальных данных</div><div class="mut" style="font-size:13px">Свежих цен Steam по этому предмету нет (объявления — не старше 6 ч, средние продаж — не старше 48 ч). Оценку и совет по продаже не показываю, чтобы не выдать старую цену за текущую.</div></div>' + steamPricesHtml(x.prices);
+  if (!x.priceKop) return '<div class="card"><div style="font-weight:700">Нет актуальных данных</div><div class="mut" style="font-size:13px">Свежих цен Steam по этому предмету нет (объявления — не старше 6 ч, средние продаж — не старше 48 ч). Оценку Steam не показываю, чтобы не выдать старую цену за текущую.</div></div>' + (x.cashQuoteKop ? '<div class="card">' + kv('Ориентир на внешних площадках', '≈ ' + uah(x.cashQuoteKop)) + '<div class="mut">Цена за штуку до комиссий. Не цена Steam и не выплата.</div></div>' : '') + steamPricesHtml(x.prices);
   var h = '<div class="card">' + kv('Рыночная стоимость', (x.steamProvider ? '≈ ' : approx(x.basis)) + uah(x.priceKop) + '<div class="mut" style="font-size:12px;font-weight:400;white-space:normal">' + esc(BASIS[x.basis] || '') + '</div>') +
     kv('На баланс после комиссии Steam', x.netKop ? uah(x.netKop) + '<div class="mut" style="font-size:12px;font-weight:400">за 1 шт. · точный расчёт Steam</div>' : '—');
   if (x.qty > 1 && x.netKop) h += kv('Всего за ×' + x.qty, uah(x.netKop * x.qty));

@@ -400,7 +400,8 @@ export async function evaluateLoaded(ctx: Ctx, item: db.ItemRow, quotes: db.Quot
       }) : null;
       if (!arb || !score || score.priority === null) { await expire(ctx, prev, pending, item.market_hash_name); continue; }
 
-      const fresh = ctx.now - buyRow.fetched_at <= es.maxStaleSec && ctx.now - steamSide.fetchedAt <= es.maxStaleSec;
+      const dataAt = Math.min(buyRow.fetched_at, steamSide.fetchedAt);
+      const fresh = buyRow.fetched_at <= ctx.now && steamSide.fetchedAt <= ctx.now && ctx.now - dataAt <= es.maxStaleSec;
       if (!canD1(ctx, 2)) break;
       const sig = await db.upsertSignal(ctx.db, {
         dedupKey: key, kind: 'arbitrage_steam', itemId: item.id,
@@ -420,10 +421,11 @@ export async function evaluateLoaded(ctx: Ctx, item: db.ItemRow, quotes: db.Quot
         signalId: sig.id, name: item.market_hash_name, buySource: buyRow.source, buyUrl: buyRow.url,
         buyOriginal: buyRow.price_minor !== null && buyRow.currency !== 'UAH' ? `${(buyRow.price_minor / 100).toFixed(2).replace('.', ',')} ${buyRow.currency}` : null,
         fxNote: rate ? `Курс НБУ: ${(rate.rateMicro / 1e6).toFixed(4).replace('.', ',')} грн за 1 ${rate.base}, дата курса ${rate.rateDate}` : null,
-        arb, score, liquidity, dataAt: Math.min(buyRow.fetched_at, steamSide.fetchedAt), now: ctx.now,
+        arb, score, liquidity, dataAt, now: ctx.now,
       });
-      await fanout(ctx, item.id, { kind: 'arbitrage', ref: String(sig.id), signalId: sig.id, priority: score.priority,
-        spreadKop: arb.netSpreadKop, roiBp: arb.returnOnCostBp, buyKop: arb.purchaseCostKop, text: view.text, keyboard: view.keyboard }, pending);
+      await fanout(ctx, item.id, { kind: 'arbitrage', ref: `arb:${sig.id}:${dataAt}`, signalId: sig.id, priority: score.priority,
+        spreadKop: arb.netSpreadKop, roiBp: arb.returnOnCostBp, buyKop: arb.purchaseCostKop, text: view.text, keyboard: view.keyboard,
+        expiresAt: dataAt + es.maxStaleSec }, pending);
     }
   }
   if (pending.length) await ctx.db.batch(pending);
@@ -460,31 +462,58 @@ async function checkSteamTargets(ctx: Ctx, item: db.ItemRow, low: db.QuoteRow,
   signals: Map<string, db.SignalRow>, pending: D1PreparedStatement[]): Promise<void> {
   const url = steamListingUrl(item.market_hash_name);
 
-  // Целевые цены из списков наблюдения: у каждого своя. Сигнал — на каждое значение цели, получатели — у кого она такая.
-  const anyTarget = item.target_buy_kop ?? null;
-  const targets = anyTarget && low.price_kop !== null && low.price_kop <= anyTarget && canD1(ctx, 4)
-    ? [...new Set((await watchersOf(ctx, item.id)).filter((w) => w.target !== null && low.price_kop! <= w.target).map((w) => w.target!))].slice(0, 5) : [];
-  for (const target of targets) {
-    if (!canD1(ctx, 3) || low.price_kop === null) break;
-    const key = dedupKey('target_price', item.id, 'steam', String(target));
-    const prev = signals.get(key);
-    const sig = await db.upsertSignal(ctx.db, {
-      dedupKey: key, kind: 'target_price', itemId: item.id, state: prev?.state === 'notified' ? 'notified' : 'confirmed', priority: 'high',
-      category: null, buySource: 'steam', sellSource: null, buyKop: low.price_kop, sellKop: null, proceedsKop: null, spreadKop: null,
-      roiBp: null, reason: 'цена ниже целевой', snapshot: { low, at: ctx.now }, now: ctx.now,
-    });
-    const d = decideNotify(notifyPolicy(ctx.settings, ctx.settings.sig_target === '1'), 'high', { spreadKop: null, buyKop: low.price_kop },
-      prevForDecision(prev), await sentLastHour(ctx), warsawHour(ctx.now), ctx.now);
-    if (d.send && sig.state !== 'dismissed') {
-      const openAt = low.quality === 'openskin' ? low.fetched_at : undefined;
-      const m = targetMessage(item.market_hash_name, low.price_kop, target, url, openAt);
-      const who = (await watchersOf(ctx, item.id)).filter((w) => w.target === target).map((w) => w.tid);
-      const expiresAt = openAt === undefined ? undefined : openAt + LIVE_MAX_AGE_SEC;
-      const ref = expiresAt === undefined ? String(sig.id) : `open-skin:${sig.id}:${expiresAt}`;
-      await fanout(ctx, item.id, { kind: 'target', ref, signalId: sig.id, priority: 'high', text: m.text, keyboard: m.keyboard, expiresAt }, pending, who);
-    }
+  const price = low.price_kop;
+  if (price === null || price > (item.target_buy_kop ?? 0) || !canD1(ctx, 3)) return;
+  const watchers = (await watchersOf(ctx, item.id)).filter(w => w.target !== null && price <= w.target);
+  if (!watchers.length) return;
+  const policy = notifyPolicy(ctx.settings, ctx.settings.sig_target === '1');
+  const hour = warsawHour(ctx.now);
+  const openAt = low.quality === 'openskin' ? low.fetched_at : undefined;
+  const expiresAt = openAt === undefined ? undefined : openAt + LIVE_MAX_AGE_SEC;
+  const byTarget = new Map<number, number[]>();
+  for (const w of watchers) {
+    const target = w.target!;
+    const users = byTarget.get(target);
+    if (users) users.push(w.tid);
+    else byTarget.set(target, [w.tid]);
   }
-
+  ctx.cache.users ??= new Map();
+  const candidates = [...byTarget].filter(([target]) => decideNotify(policy, 'high', { spreadKop: null, buyKop: price },
+    prevForDecision(signals.get(dedupKey('target_price', item.id, 'steam', String(target)))), 0, hour, ctx.now).send);
+  const missing = [...new Set(candidates.flatMap(([, users]) => users))].filter(tid => !ctx.cache.users!.has(tid));
+  for (let i = 0; i < missing.length; i += 90) {
+    if (!canD1(ctx, 2)) {
+      // Retry the same item before advancing if we could not load every recipient's settings.
+      pending.push(db.markEvalStmt(ctx.db, item.id, 1));
+      return;
+    }
+    for (const [tid, st] of await loadUserSettings(ctx.db, missing.slice(i, i + 90))) ctx.cache.users.set(tid, st);
+  }
+  for (const [target, users] of candidates) {
+    const key = dedupKey('target_price', item.id, 'steam', String(target));
+    const m = targetMessage(item.market_hash_name, price, target, url, openAt);
+    const delivery: Delivery = { kind: 'target', ref: '', signalId: null, priority: 'high', text: m.text, keyboard: m.keyboard, expiresAt };
+    const allowed = users.flatMap(tid => {
+      const at = deliverAt(ctx.cache.users!.get(tid)!, delivery, ctx.now);
+      return at === null ? [] : [{ tid, at }];
+    });
+    if (!allowed.length) continue;
+    // Signal and deliveries go into the same D1 batch: resolve the signal id in SQL instead of one DB round trip per threshold.
+    pending.push(db.upsertSignalStmt(ctx.db, {
+      dedupKey: key, kind: 'target_price', itemId: item.id, state: 'notified', priority: 'high',
+      category: null, buySource: 'steam', sellSource: null, buyKop: price, sellKop: null, proceedsKop: null, spreadKop: null,
+      roiBp: null, reason: 'цена ниже целевой', snapshot: { low, at: ctx.now }, now: ctx.now,
+    }));
+    const refSql = expiresAt === undefined ? "CAST(signals.id AS TEXT) || ':' || ?" : "'open-skin:' || signals.id || ':' || ? || ':' || ?";
+    const refArgs = expiresAt === undefined ? [String(ctx.now)] : [String(expiresAt), String(ctx.now)];
+    const recipients = JSON.stringify(allowed);
+    pending.push(ctx.db.prepare(`INSERT OR IGNORE INTO outbox (telegram_id, kind, ref, signal_id, text, keyboard, edit_msg_id, not_before, created_at)
+      SELECT json_extract(j.value, '$.tid'), 'target', ${refSql}, signals.id, ?, ?, NULL, json_extract(j.value, '$.at'), ?
+      FROM signals CROSS JOIN json_each(?) j WHERE dedup_key = ? AND state = 'notified'`)
+      .bind(...refArgs, m.text, JSON.stringify(m.keyboard), ctx.now, recipients, key));
+    pending.push(ctx.db.prepare("UPDATE signals SET notified_at = ? WHERE dedup_key = ? AND state = 'notified'").bind(ctx.now, key));
+    bump(ctx, 'notifications', allowed.length);
+  }
 }
 
 async function checkSteamEvents(ctx: Ctx, item: db.ItemRow, low: db.QuoteRow, med: db.QuoteRow | null, es: EvalSettings,
@@ -739,6 +768,23 @@ export async function jobDailyReport(ctx: Ctx): Promise<void> {
  */
 /** Сообщений за один запуск (раз в минуту). Telegram позволяет ~30 в секунду — упираемся в лимит подзапросов воркера (50). */
 export const OUTBOX_PER_RUN = 40;
+
+// New rows carry the timestamp of their actual evidence in the ref. A legacy row can only
+// reuse the signal's snapshot when it still describes the same evaluation that queued the text.
+function arbitrageEvidenceAt(ref: string, createdAt: number, snapshotJson: string | null): number | null {
+  const match = /^arb:\d+:(\d+):\d+$/.exec(ref);
+  if (match) return Number(match[1]);
+  try {
+    const snapshot = JSON.parse(snapshotJson ?? 'null') as {
+      at?: number; buy?: { fetched_at?: number }; steamLow?: { fetched_at?: number }; steamMed?: { fetched_at?: number };
+    } | null;
+    if (snapshot?.at !== createdAt || !Number.isSafeInteger(snapshot.buy?.fetched_at)) return null;
+    const steam = [snapshot.steamLow?.fetched_at, snapshot.steamMed?.fetched_at]
+      .filter((at): at is number => typeof at === 'number' && Number.isSafeInteger(at) && at > 0);
+    return steam.length ? Math.min(snapshot.buy!.fetched_at!, ...steam) : null;
+  } catch { return null; }
+}
+
 export async function jobOutbox(ctx: Ctx): Promise<void> {
   const rows = (await ctx.db.prepare(
     `WITH pending AS (
@@ -746,7 +792,8 @@ export async function jobOutbox(ctx: Ctx): Promise<void> {
        ORDER BY edit_msg_id IS NULL, kind = 'recs', not_before LIMIT ?
      )
      SELECT o.id, o.telegram_id, o.kind, o.ref, o.signal_id, o.text, o.keyboard, o.edit_msg_id, o.created_at,
-       s.state AS signal_state, COALESCE(sell.item_id, w.item_id) AS target_id,
+       s.state AS signal_state, CASE WHEN o.kind = 'arbitrage' THEN s.snapshot_json END AS signal_snapshot,
+       COALESCE(sell.item_id, w.item_id) AS target_id,
        COALESCE(sell.target_kop, w.target_buy_kop) AS target_kop, q.price_kop AS live_kop, q.fetched_at AS live_at
      FROM pending o
      LEFT JOIN signals s ON s.id = o.signal_id
@@ -760,7 +807,7 @@ export async function jobOutbox(ctx: Ctx): Promise<void> {
   ).bind(ctx.now, OUTBOX_PER_RUN).all<{
     id: number; telegram_id: number; kind: string; ref: string; signal_id: number | null; text: string;
     keyboard: string | null; edit_msg_id: number | null; created_at: number; signal_state: string | null;
-    target_id: number | null; target_kop: number | null; live_kop: number | null; live_at: number | null;
+    signal_snapshot: string | null; target_id: number | null; target_kop: number | null; live_kop: number | null; live_at: number | null;
   }>()).results;
   if (!rows.length) return;
   const tids = [...new Set(rows.map((r) => r.telegram_id))];
@@ -774,49 +821,55 @@ export async function jobOutbox(ctx: Ctx): Promise<void> {
   const count = new Map(sent.results.map((r) => [r.telegram_id, r.n]));
   const usd = open.size ? (await fxMap(ctx)).get('USD') ?? null : null;
   const upd: D1PreparedStatement[] = [];
-  const drop = (id: number) => upd.push(ctx.db.prepare(`UPDATE outbox SET state = 'dropped' WHERE id = ?`).bind(id));
+  const drop = (r: typeof rows[number]) => {
+    upd.push(ctx.db.prepare("UPDATE outbox SET state = 'dropped' WHERE id = ?").bind(r.id));
+    // Release only the exact sell target this row reserved; a removed or replaced target is left alone.
+    if (r.kind === 'sell_target' && r.target_id !== null) upd.push(ctx.db.prepare(
+      'UPDATE sell_alerts SET notified_at = NULL WHERE telegram_id = ? AND item_id = ? AND target_kop = ? AND notified_at = ?',
+    ).bind(r.telegram_id, r.target_id, r.target_kop, r.created_at));
+  };
+  const maxArbAge = evalSettings(ctx.settings).maxStaleSec;
   const blocked = new Set<number>();
   // Отметки «отправлено» пишем по ходу (пачками), а не в конце: если вызов оборвётся, отправленное не уйдёт второй раз.
   const flush = async () => { if (upd.length) { const part = upd.splice(0, upd.length); for (let i = 0; i < part.length; i += 90) await ctx.db.batch(part.slice(i, i + 90)); } };
   let sentNow = 0;
   for (const r of rows) {
     if (sentNow && sentNow % 10 === 0 && upd.length) await flush();
-    if (blocked.has(r.telegram_id)) { drop(r.id); continue; }
-    if (r.signal_id !== null && !['confirmed', 'notified'].includes(r.signal_state ?? '')) { drop(r.id); continue; }
+    if (blocked.has(r.telegram_id)) { drop(r); continue; }
+    if (r.signal_id !== null && !['confirmed', 'notified'].includes(r.signal_state ?? '')) { drop(r); continue; }
     if (r.edit_msg_id === null) {
       const s = st.get(r.telegram_id)!;
       const isSell = r.kind === 'sell_target';
       const isTarget = r.kind === 'target' || isSell;
-      const dropNotification = () => {
-        drop(r.id);
-        // Release only the exact sell target this row reserved; a removed or replaced target is left alone.
-        if (isSell && r.target_id !== null) upd.push(ctx.db.prepare(
-          'UPDATE sell_alerts SET notified_at = NULL WHERE telegram_id = ? AND item_id = ? AND target_kop = ? AND notified_at = ?',
-        ).bind(r.telegram_id, r.target_id, r.target_kop, r.created_at));
-      };
       const daily = r.kind === 'inventory' && r.ref.startsWith('daily:');
       const setting = isTarget ? 'sig_target' : r.kind === 'arbitrage' ? 'sig_arbitrage'
         : r.kind === 'change' ? 'sig_change' : daily ? 'daily_report' : r.kind === 'inventory' ? 'sig_inventory' : null;
       if ((setting && (s.notify_enabled !== '1' || s[setting] !== '1')) || (isSell && s.terms_ok !== TERMS_VERSION)) {
-        dropNotification(); continue;
+        drop(r); continue;
       }
-      const expiresAt = isSell ? /^sell:\d+:\d+:(\d+):\d+$/.exec(r.ref)?.[1]
+      const expiryRef = isSell ? /^sell:\d+:\d+:(\d+):\d+$/.exec(r.ref)?.[1]
         : r.kind === 'target' ? /^open-skin:\d+:(\d+)(?::\d+)?$/.exec(r.ref)?.[1] : undefined;
-      if (expiresAt && ctx.now >= Number(expiresAt)) { dropNotification(); continue; }
-      if (ctx.now - r.created_at > 12 * 3600) { dropNotification(); continue; }
+      let expiresAt = expiryRef === undefined ? undefined : Number(expiryRef);
+      if (r.kind === 'arbitrage') {
+        const at = arbitrageEvidenceAt(r.ref, r.created_at, r.signal_snapshot);
+        if (!at || !Number.isSafeInteger(at) || at > r.created_at || at > ctx.now) { drop(r); continue; }
+        expiresAt = at + maxArbAge + 1; // evaluation considers evidence exactly at maxArbAge fresh
+      }
+      if (expiresAt !== undefined && ctx.now >= expiresAt) { drop(r); continue; }
+      if (ctx.now - r.created_at > 12 * 3600) { drop(r); continue; }
       if (isTarget) {
         const quote = r.target_id === null ? null : pickSellQuote(
           r.live_at === null ? null : { price_kop: r.live_kop, fetched_at: r.live_at },
           open.get(r.target_id), usd, ctx.now,
         );
         if (!quote || r.target_kop === null || (isSell ? quote.kop < r.target_kop : quote.kop > r.target_kop)) {
-          dropNotification(); continue;
+          drop(r); continue;
         }
       }
       if (setting) {
         const at = nextAllowed(ctx.now, db.num(s.quiet_start), db.num(s.quiet_end));
         if (at > ctx.now) {
-          if (expiresAt && at >= Number(expiresAt)) dropNotification();
+          if (expiresAt !== undefined && at >= expiresAt) drop(r);
           else upd.push(ctx.db.prepare('UPDATE outbox SET not_before = ? WHERE id = ?').bind(at, r.id));
           continue;
         }
@@ -851,7 +904,7 @@ export async function jobOutbox(ctx: Ctx): Promise<void> {
       } else if (r.edit_msg_id === null && !/\b429\b|Too Many Requests/i.test(msg)) {
         await db.log(ctx.db, 'warn', 'telegram', 'send', msg.slice(0, 300), ctx.now);
       }
-      if (r.edit_msg_id !== null || blocked.has(r.telegram_id)) drop(r.id);
+      if (r.edit_msg_id !== null || blocked.has(r.telegram_id)) drop(r);
       if (/\b429\b|Too Many Requests/i.test(msg)) break;
     }
   }

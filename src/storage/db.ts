@@ -219,7 +219,7 @@ export async function itemsDueForSource(db: D1Database, source: SourceId, priceT
   const r = await db.prepare(
     `SELECT i.id, i.market_hash_name, i.category, i.is_unique_priced,
             MAX(w.priority) AS pr, MAX(CASE WHEN w.target_buy_kop IS NOT NULL THEN 1 ELSE 0 END) AS has_target,
-            MIN(w.target_buy_kop) AS target_buy_kop, q.fetched_at AS last
+            MAX(w.target_buy_kop) AS target_buy_kop, q.fetched_at AS last
      FROM watchlist w JOIN items i ON i.id = w.item_id
      LEFT JOIN market_quotes q ON q.item_id = i.id AND q.source = ? AND q.price_type = ?
      WHERE w.active = 1
@@ -240,7 +240,7 @@ export async function itemsDueForSource(db: D1Database, source: SourceId, priceT
 export async function itemWithTarget(db: D1Database, itemId: number): Promise<ItemRow | null> {
   return db.prepare(
     `SELECT i.id, i.market_hash_name, i.category, i.is_unique_priced,
-            (SELECT MIN(target_buy_kop) FROM watchlist w WHERE w.item_id = i.id AND w.active = 1) AS target_buy_kop
+            (SELECT MAX(target_buy_kop) FROM watchlist w WHERE w.item_id = i.id AND w.active = 1) AS target_buy_kop
      FROM items i WHERE i.id = ?`,
   ).bind(itemId).first<ItemRow>();
 }
@@ -409,7 +409,7 @@ export async function itemsWithTarget(db: D1Database, ids: number[]): Promise<It
   if (ids.length === 0) return [];
   return (await db.prepare(
     `SELECT i.id, i.market_hash_name, i.category, i.is_unique_priced,
-            (SELECT MIN(target_buy_kop) FROM watchlist w WHERE w.item_id = i.id AND w.active = 1) AS target_buy_kop
+            (SELECT MAX(target_buy_kop) FROM watchlist w WHERE w.item_id = i.id AND w.active = 1) AS target_buy_kop
      FROM items i WHERE i.id IN (${ids.map(() => '?').join(',')})`,
   ).bind(...ids).all<ItemRow>()).results;
 }
@@ -421,8 +421,8 @@ export interface SignalUpsert {
 }
 
 /** Создаёт сигнал или обновляет существующий (по dedup_key) одним запросом. Состояние 'dismissed' не перезаписывается. */
-export async function upsertSignal(db: D1Database, s: SignalUpsert): Promise<SignalRow> {
-  const row = await db.prepare(
+export function upsertSignalStmt(db: D1Database, s: SignalUpsert): D1PreparedStatement {
+  return db.prepare(
     `INSERT INTO signals (dedup_key, kind, item_id, state, priority, category, buy_source, sell_source, buy_kop, sell_kop, proceeds_kop,
                           spread_kop, roi_bp, reason, snapshot_json, detected_at, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -438,7 +438,11 @@ export async function upsertSignal(db: D1Database, s: SignalUpsert): Promise<Sig
        telegram_msg_id = CASE WHEN signals.state = 'expired' THEN NULL ELSE signals.telegram_msg_id END
      RETURNING *`,
   ).bind(s.dedupKey, s.kind, s.itemId, s.state, s.priority, s.category, s.buySource, s.sellSource, s.buyKop, s.sellKop, s.proceedsKop,
-    s.spreadKop, s.roiBp, s.reason, JSON.stringify(s.snapshot), s.now, s.now).first<SignalRow>();
+    s.spreadKop, s.roiBp, s.reason, JSON.stringify(s.snapshot), s.now, s.now);
+}
+
+export async function upsertSignal(db: D1Database, s: SignalUpsert): Promise<SignalRow> {
+  const row = await upsertSignalStmt(db, s).first<SignalRow>();
   if (!row) throw new Error('signal upsert failed');
   return row;
 }

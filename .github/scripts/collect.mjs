@@ -49,7 +49,7 @@ async function toWorker(path, body) {
   return JSON.parse(text);
 }
 
-const { items, needCatalog, fx = {}, imgCursor = 0, rally = null, steamPauseUntil = 0, newsNeedRu = [], missingImages = [], needSteamAvg = [], steamAvgAt = 0, inventorySync = [], trackNames = [], card = null, sitePriceNames = [], needCaseEv = false, collVol = [], sitePricePartial = false, needMarketWeek = false, needMarketDay = false, needV2Market = false } = await toWorker('/ingest/items');
+const { items, openPriceNames = [], needCatalog, fx = {}, imgCursor = 0, rally = null, steamPauseUntil = 0, newsNeedRu = [], missingImages = [], needSteamAvg = [], steamAvgAt = 0, inventorySync = [], trackNames = [], card = null, sitePriceNames = [], needCaseEv = false, collVol = [], sitePricePartial = false, needMarketWeek = false, needMarketDay = false, needV2Market = false } = await toWorker('/ingest/items');
 
 // Бережём Steam: не больше STEAM_MAX_REQ запросов за запуск (раньше было до ~140 — Steam отвечал 429 почти каждый запуск).
 // После 429 — сразу стоп и пауза на несколько запусков (её держит Worker: steamPauseUntil, растёт 30 мин → 3 ч).
@@ -69,6 +69,37 @@ if (card && card.id && !HOME) {
   console.log('Нужна картинка для поста:', card.id);
 }
 console.log(`Предметов в наблюдении: ${items.length}`);
+
+// Независимый публичный прайс OpenSkin: облачный снимок для наблюдения и сравнения.
+// Имена предметов не уходят провайдеру: скачиваем его публичный каталог одним GET.
+if (!HOME && Array.isArray(openPriceNames) && openPriceNames.length) try {
+  const res = await fetch('https://api.openskin.dev/v1/prices/all', {
+    headers: { 'User-Agent': UA, 'Accept-Encoding': 'gzip' }, signal: AbortSignal.timeout(25000), redirect: 'error',
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const body = await readJson(res);
+  if (!body?.data || typeof body.data !== 'object' || Array.isArray(body.data)) throw new Error('некорректный снимок');
+  const fields = { steam: 'sell_order_count', skinport: 'ask_volume', csfloat: 'sell_order_count', buff: 'ask_volume', youpin: 'ask_volume' };
+  const rows = [...new Set(openPriceNames)].slice(0, 300).flatMap(name => {
+    if (typeof name !== 'string' || name.length > 200 || !Object.hasOwn(body.data, name)) return [];
+    const raw = body.data[name];
+    const prices = {};
+    for (const [market, count] of Object.entries(fields)) {
+      const row = raw?.[market];
+      if (row && typeof row.ask === 'number' && row.currency === 'USD' && typeof row.updated_at === 'string') {
+        prices[market] = { ask: row.ask, currency: row.currency, updated_at: row.updated_at.slice(0, 40), [count]: row[count] };
+      }
+    }
+    return Object.keys(prices).length ? [{ name, prices }] : [];
+  });
+  if (rows.length) {
+    const report = await toWorker('/ingest', { kind: 'open_prices', fetchedAt: now(), items: rows });
+    console.log(`OpenSkin: ${rows.length}/${openPriceNames.length} предметов, ${report.stored} обновлённых карточек`);
+  } else console.log('OpenSkin: нет котировок; прямые источники не меняем');
+} catch (e) {
+  console.error('OpenSkin:', e.message);
+}
+
 let allItems = [];
 let skinportCalls = 0;              // лимит Skinport: 8 запросов за 5 минут — держим не больше 7 за запуск
 const SCAN_STEAM = 12;              // сколько кандидатов рекомендаций проверить в Steam за запуск

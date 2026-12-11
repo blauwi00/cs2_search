@@ -68,3 +68,42 @@ export function parseSearch(json: unknown): SearchHit[] {
 export async function searchSteam(query: string, fetcher?: Fetcher): Promise<SearchHit[]> {
   return parseSearch(await fetchJson(searchUrl(query), { fetcher, timeoutMs: 12000 }));
 }
+
+// OpenSkin v1 snapshot: each market's observation timestamp is independent.
+const OPEN_FIELDS = [
+  ['steam', 'steam', 'sell_order_count', 21600],
+  ['skinport', 'skinport', 'ask_volume', 3600],
+  ['csfloat', 'csfloat', 'sell_order_count', 7200],
+  ['buff', 'buff163', 'ask_volume', 3600],
+  ['youpin', 'youpin898', 'ask_volume', 3600],
+] as const;
+export type OpenMarket = typeof OPEN_FIELDS[number][1];
+export type OpenQuote = { cents: number; at: number; listings: number | null };
+export type OpenPrices = Partial<Record<OpenMarket, OpenQuote>>;
+export function openFresh(market: string, at: number, now: number): market is OpenMarket {
+  const maxAge = OPEN_FIELDS.find((r) => r[1] === market)?.[3];
+  return maxAge !== undefined && Number.isSafeInteger(at) && at <= now && now - at <= maxAge;
+}
+export function parseOpenPrices(raw: unknown, now: number): OpenPrices {
+  const out: OpenPrices = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [source, key, stock] of OPEN_FIELDS) {
+    const x = (raw as Record<string, unknown>)[source];
+    if (!x || typeof x !== 'object' || Array.isArray(x)) continue;
+    const r = x as Record<string, unknown>;
+    if (r.currency !== 'USD' || typeof r.ask !== 'number' || !Number.isFinite(r.ask)) continue;
+    const cents = Math.round(r.ask * 100);
+    if (cents <= 0 || cents >= 1e8 || r[stock] === 0 || typeof r.updated_at !== 'string') continue;
+    const at = Math.floor(Date.parse(r.updated_at) / 1000);
+    if (!openFresh(key, at, now)) continue;
+    const n = r[stock];
+    out[key] = { cents, at, listings: typeof n === 'number' && Number.isSafeInteger(n) && n > 0 && n < 1e9 ? n : null };
+  }
+  return out;
+}
+
+export function parseOpenItem(raw: unknown, name: string, now: number): OpenPrices {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const dto = raw as { item?: unknown; prices?: unknown };
+  return dto.item === name ? parseOpenPrices(dto.prices, now) : {};
+}

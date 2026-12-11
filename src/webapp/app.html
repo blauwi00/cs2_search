@@ -1242,7 +1242,7 @@ function market() {
       var nm = splitName(x.name);
       var hit = x.targetKop && now != null && now <= x.targetKop;
       return '<div class="row' + (hit ? ' hit' : '') + '" data-item="' + x.itemId + '">' + pic(x.img, ICON[x.category] || '🎲') + '<div class="m"><div class="n">' + esc(nm.base) + '</div>' + (nm.wear ? '<div class="w">' + esc(nm.wear) + '</div>' : '') + '<div class="d">' + goal + '</div>' + bar + '</div>' +
-        '<div class="r"><div class="big">' + (x.steamLowKop != null ? uahShort(x.steamLowKop) : '<span class="mut" style="font-size:13px;font-weight:500">' + (x.steamStaleAt ? 'цена устарела' : 'нет цены') + '</span>') + '</div></div></div>';
+        '<div class="r"><div class="big">' + (x.steamLowKop != null ? (x.steamProvider ? '≈ ' : '') + uahShort(x.steamLowKop) : '<span class="mut" style="font-size:13px;font-weight:500">' + (x.steamStaleAt ? 'цена устарела' : 'нет цены') + '</span>') + '</div></div></div>';
     }).join('') : '<div class="empty"><div class="e">🔔</div>Найди скин выше и нажми «Следить за ценой» — бот напишет, когда цена упадёт до твоей.<br><br><button class="btn sec2" id="p-try">Попробовать: Kilowatt Case</button></div>';
     h += '</div>';
     view.innerHTML = h;
@@ -1389,7 +1389,7 @@ function itemSheet(id, days) {
     h += verdict(r.advice);
     if (it.uniquePriced) h += '<div class="card" style="color:var(--amber);font-size:14px">⚠️ Цена зависит от экземпляра (паттерн, фаза, float) — общие цены ориентировочные.</div>';
     h += '<div class="grid2">' +
-      stat('Лот в Steam', uahShort(q.steamLow && q.steamLow.kop), q.steamLow ? 'самый дешёвый лот · ' + ago(q.steamLow.at) : 'нет свежих данных') +
+      stat('Лот в Steam', uahShort(q.steamLow && q.steamLow.kop), q.steamLow ? 'самый дешёвый лот · ' + ago(q.steamLow.at) + (q.steamLow.provider ? ' · OpenSkin, ≈ из USD' : '') : 'нет свежих данных') +
       stat('Продажи Steam', uahShort(q.steamMed && q.steamMed.kop), q.steamMed ? 'медиана за сутки · ' + ago(q.steamMed.at) : 'нет свежих данных') + '</div>';
     if (r.steamLast) h += '<div class="note">Последняя известная цена Steam: ' + uahShort(r.steamLast.kop) + ' · ' + ago(r.steamLast.at) + '. Не текущая цена.</div>';
     // Всё остальное — для тех, кому интересно, под «Подробнее».
@@ -1719,7 +1719,7 @@ function loadPrices(name) {
     var el = $('#pricebox'); if (!el) return;
     var all = r.sites.slice();
     if (!all.length && !r.steam) {
-      el.innerHTML = '<div class="sec">Цены на площадках</div><div class="card mut" style="font-size:14px">' + (r.requested ? 'Цен площадок по этому предмету пока нет. Я запросил их вне очереди: загляни сюда через 10–15 минут.' : 'Этот предмет не найден на площадках по точному названию.') + '</div>';
+      el.innerHTML = '<div class="sec">Цены на площадках</div><div class="card mut" style="font-size:14px">' + (r.requested ? 'Цен площадок по этому предмету пока нет. Я запросил их вне очереди: они появятся после следующего сбора.' : 'Этот предмет не найден на площадках по точному названию.') + '</div>';
       return;
     }
     var min = all.length && all[0].kind !== 'reference' ? all[0].kop : null;
@@ -1730,10 +1730,10 @@ function loadPrices(name) {
     var ico = function (x) { return '<span class="ic site sm' + (x.icon ? '' : ' noimg') + '"><b>' + esc(x.name.charAt(0)) + '</b>' + (x.icon ? '<img src="' + esc(x.icon) + '" alt="" onerror="this.parentNode.classList.add(\'noimg\');this.remove()">' : '') + '</span>'; };
     if (r.steam) {
       var stq = r.steam.basis === 'listing' ? (r.steam.prices || {}).listing : (r.steam.prices || {}).median24h;
-      h += line(r.steam, '<span class="ic" style="width:26px;height:26px;border-radius:7px;font-size:15px;flex:none">🎮</span>', 'Steam Market', siteMoney(r.steam.kop, 'steam'), '<div class="mut" style="font-size:11px">' + esc(BASIS[r.steam.basis] || '') + (stq ? ' · ' + ago(stq.at) : '') + (r.steam.basis === 'median24h' ? ' · не цена лота' : '') + '</div>');
+      h += line(r.steam, '<span class="ic" style="width:26px;height:26px;border-radius:7px;font-size:15px;flex:none">🎮</span>', 'Steam Market', siteMoney(r.steam.kop, 'steam'), '<div class="mut" style="font-size:11px">' + esc(BASIS[r.steam.basis] || '') + (stq ? ' · ' + ago(stq.at) : '') + (r.steam.provider ? ' · через OpenSkin, ≈ из USD' : '') + (r.steam.basis === 'median24h' ? ' · не цена лота' : '') + '</div>');
     } else h += '<div class="kv"><span>🎮 Steam Market</span><span class="mut">нет свежих данных</span></div>';
     all.forEach(function (x) {
-      var tags = (x.kind === 'reference' ? '<div class="mut" style="font-size:11px">ориентир площадки, не объявление</div>' : '') + (x.at ? '<div class="mut" style="font-size:11px">данные ' + ago(x.at) + (x.cur && x.cur !== 'USD' ? ' · из ' + esc(x.cur) : '') + '</div>' : '') + (x.kop === min && x.kind !== 'reference' ? '<span class="pos" style="font-size:11px;font-weight:700"> · дешевле всех</span>' : '') + (x.group === 'china' ? '<div class="mut" style="font-size:11px">Китай — нужен аккаунт на площадке</div>' : '') + (x.ref ? '<div style="font-size:11px;color:var(--amber)">партнёрская ссылка</div>' : '');
+      var tags = (x.kind === 'reference' ? '<div class="mut" style="font-size:11px">ориентир площадки, не объявление</div>' : '') + (x.at ? '<div class="mut" style="font-size:11px">данные ' + ago(x.at) + (x.cur && x.cur !== 'USD' ? ' · из ' + esc(x.cur) : '') + (x.provider ? ' · через OpenSkin' : '') + '</div>' : '') + (x.kop === min && x.kind !== 'reference' ? '<span class="pos" style="font-size:11px;font-weight:700"> · дешевле всех</span>' : '') + (x.group === 'china' ? '<div class="mut" style="font-size:11px">Китай — нужен аккаунт на площадке</div>' : '') + (x.ref ? '<div style="font-size:11px;color:var(--amber)">партнёрская ссылка</div>' : '');
       h += line(x, ico(x), esc(x.name), '<span class="' + (x.kop === min ? 'pos' : '') + '">' + siteMoney(x.kop, x.key) + '</span>', tags);
     });
     h += '</div><div class="note">Самые дешёвые объявления на момент обновления данных площадки, без комиссии при оплате. Совпадение — по точному названию (износ, StatTrak™, Souvenir). Данные старше 2 суток не показываются.' + (r.pattern ? ' <b>Цена этого предмета зависит от фазы/паттерна — объявления могут быть другого экземпляра.</b>' : '') + ' Нажми на площадку — откроется сайт. <a href="#" id="pcur">💱 Валюта площадок</a></div>';

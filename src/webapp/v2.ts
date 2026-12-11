@@ -3,6 +3,7 @@
 // Каждый запрос — от авторизованного человека (initData проверена выше), чужие записи недоступны.
 import { toKop, type FxRate } from '../currency/nbu.ts';
 import * as db from '../storage/db.ts';
+import { storedOpenPrices, withOpenSteam } from '../core/open-prices.ts';
 import { steamEvidence } from '../core/evidence.ts';
 import { SITE_PRICE_KIND, SITE_MAX_AGE_SEC } from '../core/sites.ts';
 import { getMeta } from '../core/channel.ts';
@@ -35,8 +36,8 @@ export const AUDIT_SAVE_PER_DAY = 30;
 
 /** Цены одного предмета: Steam (объявление, медиана) и самое дешёвое объявление на каждой площадке (свежее 48 ч). */
 export async function itemMarket(d: D1Database, itemId: number, name: string, usd: FxRate | null, now: number): Promise<AuditMarketData> {
-  const quotes = (await db.quotesForItems(d, [itemId])).get(itemId) ?? [];
-  const ev = steamEvidence(quotes, null, usd, now);
+  const [quoted, ext] = await Promise.all([db.quotesForItems(d, [itemId]), storedOpenPrices(d, name, now)]);
+  const ev = steamEvidence(withOpenSteam(quoted.get(itemId) ?? [], itemId, ext.steam, usd), null, usd, now);
   const sites: AuditMarketData['sites'] = {};
   const sp = await d.prepare('SELECT json, updated_at FROM site_prices WHERE name = ?').bind(name).first<{ json: string; updated_at: number }>();
   if (sp && usd) {
@@ -44,11 +45,16 @@ export async function itemMarket(d: D1Database, itemId: number, name: string, us
     try { srcAt = JSON.parse((await getMeta(d, 'site_src_at')) ?? '{}'); } catch { srcAt = {}; }
     try { c = JSON.parse(sp.json); } catch { c = {}; }
     for (const [k, v] of Object.entries(c)) {
-      const at = srcAt[k] ?? sp.updated_at;
+      const at = Math.min(srcAt[k] ?? sp.updated_at, sp.updated_at);
       if (typeof v !== 'number' || SITE_PRICE_KIND[k] === 'reference' || now - at > SITE_MAX_AGE_SEC) continue;
       const kop = toKop(v, 'USD', usd);
       if (kop) sites[k] = { kop, at };
     }
+  }
+  if (usd) for (const [market, x] of Object.entries(ext)) {
+    if (market === 'steam' || !x || x.at <= (sites[market]?.at ?? 0)) continue;
+    const kop = toKop(x.cents, 'USD', usd);
+    if (kop) sites[market] = { kop, at: x.at };
   }
   return {
     steamListing: ev.listing, steamMedian: ev.median24h ? { kop: ev.median24h.kop, at: ev.median24h.at, volume: ev.median24h.volume } : null,

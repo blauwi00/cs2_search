@@ -25,6 +25,7 @@ import { buildRecs, hasFreshSteam, withoutStaleSteam, MARKETS, SKINPORT_MIN_FEE_
 import { loadScan } from '../storage/scan.ts';
 import { WATCH_LIMIT, LOTS_LIMIT } from '../core/audience.ts';
 import { toKop, type FxRate } from '../currency/nbu.ts';
+import { fetchOpenItem, storedOpenPrices, storedOpenSteam, withOpenSteam } from '../core/open-prices.ts';
 import { steamLoginUrl, newNonce, parseSteamProfile } from '../steam_link.ts';
 import { floatNote, type AssetDetail } from '../core/inspect.ts';
 import { guessCurrency, loadRates, userCur, availableCurrencies, isCurrency, parseNbuDisplay } from '../currency/display.ts';
@@ -160,11 +161,19 @@ function recDto(r: Rec, pages?: ItemPages): RecDto {
 
 /** Подсказки «что делать» для набора предметов: 4 запроса к D1 на весь набор. */
 /** Запросы по списку id кусками по 90 (лимит параметров D1 — 100). */
-async function quotesChunked(d: D1Database, ids: number[]): Promise<Map<number, db.QuoteRow[]>> {
+async function quotesChunked(d: D1Database, ids: number[], openNow?: number): Promise<Map<number, db.QuoteRow[]>> {
   const out = new Map<number, db.QuoteRow[]>();
   const parts = [];
   for (let i = 0; i < ids.length; i += 90) parts.push(db.quotesForItems(d, ids.slice(i, i + 90)));
   for (const m of await Promise.all(parts)) for (const [k, v] of m) out.set(k, v);
+  if (openNow !== undefined && ids.length) {
+    const usd = (await db.loadLatestFx(d)).get('USD') ?? null;
+    if (usd) for (let i = 0; i < ids.length; i += 90) {
+      for (const [id, q] of await storedOpenSteam(d, ids.slice(i, i + 90), openNow)) {
+        out.set(id, withOpenSteam(out.get(id) ?? [], id, q, usd));
+      }
+    }
+  }
   return out;
 }
 async function chunkedAll<T>(ids: number[], q: (part: number[], ph: string) => Promise<T[]>): Promise<T[]> {
@@ -543,7 +552,7 @@ async function appApi(req: Request, env: Env, now: number, tid: number, rawDb?: 
       const rows = linked ? (await d.prepare(`SELECT v.item_id, v.qty, v.marketable, v.tradable, v.details, i.market_hash_name AS name, i.category FROM steam_inventory v JOIN items i ON i.id = v.item_id
         WHERE v.telegram_id = ? LIMIT 500`).bind(tid).all<{ item_id: number; qty: number; marketable: number; tradable: number; details: string | null; name: string; category: string }>()).results : [];
       const ids = rows.map((r) => r.item_id);
-      const [avgs, quotes, imgs, fxm, alerts, wallet, costs] = await Promise.all([steamAvgFor(d, ids), quotesChunked(d, ids.slice(0, 360)), imagesFor(d, rows.map((r) => r.name)), db.loadLatestFx(d),
+      const [avgs, quotes, imgs, fxm, alerts, wallet, costs] = await Promise.all([steamAvgFor(d, ids), quotesChunked(d, ids.slice(0, 360), now), imagesFor(d, rows.map((r) => r.name)), db.loadLatestFx(d),
         d.prepare('SELECT item_id, target_kop FROM sell_alerts WHERE telegram_id = ? AND notified_at IS NULL').bind(tid).all<{ item_id: number; target_kop: number }>(),
         walletCur(),
         // Стоимость приобретения (приоритет 5): из записанных покупок, средняя за 1 шт. по открытым позициям.
@@ -693,11 +702,11 @@ async function appApi(req: Request, env: Env, now: number, tid: number, rawDb?: 
       const w = await db.listWatch(d, tid);
       const ids = w.map((x) => x.item_id).slice(0, 360);
       const [quotes, histAll, adv, imgs] = await Promise.all([
-        quotesChunked(d, ids),
+        quotesChunked(d, ids, now),
         chunkedAll(ids, async (p, ph) => (await d.prepare(
-          `SELECT item_id, observed_at, price_minor FROM price_snapshots WHERE source = 'steam' AND price_type = 'lowest_listing'
+          `SELECT item_id, observed_at, price_kop FROM price_snapshots WHERE source = 'steam' AND price_type = 'lowest_listing'
            AND observed_at BETWEEN ? AND ? AND item_id IN (${ph}) ORDER BY observed_at`,
-        ).bind(now - 30 * 3600, now - 20 * 3600, ...p).all<{ item_id: number; observed_at: number; price_minor: number | null }>()).results),
+        ).bind(now - 30 * 3600, now - 20 * 3600, ...p).all<{ item_id: number; observed_at: number; price_kop: number | null }>()).results),
         adviceFor(d, tid, now, w.map((x) => ({ id: x.item_id, name: x.market_hash_name }))),
         imagesFor(d, w.map((x) => x.market_hash_name)),
       ]);
@@ -715,13 +724,13 @@ async function appApi(req: Request, env: Env, now: number, tid: number, rawDb?: 
           const low = ev.listing ? last : null;
           const hist = histBy.get(x.item_id) ?? [];
           const ref = [...hist].reverse().find((hh) => hh.observed_at <= now - 24 * 3600) ?? hist[0];
-          const ch = ref?.price_minor && low?.price_minor ? Math.trunc(((low.price_minor - ref.price_minor) * 10000) / ref.price_minor) : null;
+          const ch = ref?.price_kop && low?.price_kop ? Math.trunc(((low.price_kop - ref.price_kop) * 10000) / ref.price_kop) : null;
           return {
             watchId: x.id, itemId: x.item_id, name: x.market_hash_name, category: x.category, source: x.source, categoryRu: CATEGORY_RU[x.category as 'case'] ?? x.category,
             steamLowKop: ev.listing?.kop ?? null, steamMedKop: ev.median24h?.kop ?? null, sales24h: ev.median24h?.volume ?? null,
             steamStaleAt: ev.stale.includes('lowest_listing') ? last?.fetched_at ?? null : null,
             skinportKop: g('skinport', 'lowest_listing')?.price_kop ?? null, skinportQty: g('skinport', 'lowest_listing')?.quantity ?? null,
-            change24hBp: ch, targetKop: x.target_buy_kop, updatedAt: low?.fetched_at ?? null, advice: adv.get(x.item_id) ?? null, img: imgs.get(x.market_hash_name) ?? null,
+            steamProvider: low?.quality === 'openskin' ? 'OpenSkin' : null, change24hBp: ch, targetKop: x.target_buy_kop, updatedAt: low?.fetched_at ?? null, advice: adv.get(x.item_id) ?? null, img: imgs.get(x.market_hash_name) ?? null,
             steamAvgKop: null, // средние прайса как сумму не показываем (завышены)
           };
         }),
@@ -784,7 +793,7 @@ async function appApi(req: Request, env: Env, now: number, tid: number, rawDb?: 
       await d.prepare('INSERT INTO item_views (item_id, at) VALUES (?, ?) ON CONFLICT(item_id) DO UPDATE SET at = excluded.at').bind(itemId, now).run();
       const days = [7, 30, 90].includes(Number(url.searchParams.get('days'))) ? Number(url.searchParams.get('days')) : 7;
       const [quotes, rows, s] = await Promise.all([
-        db.getQuotes(d, itemId),
+        quotesChunked(d, [itemId], now).then(m => m.get(itemId) ?? []),
         d.prepare(`SELECT source, price_type, observed_at, price_kop FROM price_snapshots WHERE item_id = ? AND observed_at >= ?
           AND ((source = 'steam' AND price_type IN ('lowest_listing','median_24h')) OR (source = 'skinport' AND price_type = 'lowest_listing'))
           ORDER BY observed_at DESC LIMIT 3000`).bind(itemId, now - days * 86400).all<{ source: string; price_type: string; observed_at: number; price_kop: number | null }>(),
@@ -822,7 +831,7 @@ async function appApi(req: Request, env: Env, now: number, tid: number, rawDb?: 
         }
       }
       const sitesSince = siteRows[0]?.day ?? null;
-      const q = (r: db.QuoteRow | null) => (r ? { kop: r.price_kop, minor: r.price_minor, currency: r.currency, qty: r.quantity, volume: r.volume, at: r.fetched_at } : null);
+      const q = (r: db.QuoteRow | null) => (r ? { kop: r.price_kop, minor: r.price_minor, currency: r.currency, qty: r.quantity, volume: r.volume, at: r.fetched_at, provider: r.quality === 'openskin' ? 'OpenSkin' : null } : null);
       return json({
         ok: true,
         item: { id: item.id, name: item.market_hash_name, img: (await imagesFor(d, [item.market_hash_name])).get(item.market_hash_name) ?? null, category: p.category, categoryRu: CATEGORY_RU[p.category], stattrak: p.stattrak, souvenir: p.souvenir, uniquePriced: p.uniquePriced },
@@ -1177,24 +1186,47 @@ async function appApi(req: Request, env: Env, now: number, tid: number, rawDb?: 
       }
       let srcAt: Record<string, number> = {};
       try { srcAt = row ? JSON.parse((await getMeta(d, 'site_src_at')) ?? '{}') : Object.fromEntries(Object.keys(cents).map((k) => [k, at ?? now])); } catch { srcAt = {}; }
-      const list = sitePriceList(name, cents, toK, links, await loadSkinportPages(d, [name]), srcAt, now);
-      // Цен площадок нет (предмет не успел попасть в общий проход): ставим в очередь, сборщик обновит его в ближайшие минуты.
+      const [stored, direct] = await Promise.all([storedOpenPrices(d, name, now), item ? db.getQuotes(d, item.id) : Promise.resolve([])]);
+      if (row && at) for (const k of Object.keys(cents)) {
+        // Ярлык площадки может обновиться позже этой строки — он не «омолаживает» старый лот.
+        if (srcAt[k]) srcAt[k] = Math.min(srcAt[k]!, at);
+        if (now - at > 48 * 3600) delete cents[k];
+      }
+      const freshDirect = steamEvidence(direct, null, usd, now).listing;
+      let fallback = stored;
+      if (!freshDirect && !stored.steam && (item || await catalogHas(d, name))) {
+        const online = await fetchOpenItem(name, now);
+        fallback = { ...stored };
+        for (const k of Object.keys(online) as (keyof typeof online)[]) {
+          const quote = online[k];
+          if (quote && quote.at > (stored[k]?.at ?? 0)) fallback[k] = quote;
+        }
+      }
+      const pricesByOpen = new Set<string>();
+      for (const [k, v] of Object.entries(fallback)) {
+        if (k === 'steam' || !v) continue;
+        const directAt = at && srcAt[k] ? Math.min(at, srcAt[k]!) : 0;
+        if (!cents[k] || !directAt || v.at > directAt) {
+          cents[k] = v.cents;
+          srcAt[k] = v.at;
+          pricesByOpen.add(k);
+        }
+      }
+      const list = sitePriceList(name, cents, toK, links, await loadSkinportPages(d, [name]), srcAt, now)
+        .map(row => pricesByOpen.has(row.key) ? { ...row, cur: 'USD', provider: 'OpenSkin' } : { ...row, provider: null });
       let requested = false;
       if (!list.length) {
         const q = await requestedSiteNames(d);
         if (!q.includes(name)) await setMetaStmt(d, 'site_price_req', JSON.stringify([...q, name].slice(-60))).run();
         requested = true;
       }
-      let steam: { kop: number; live: boolean; basis: string; prices: unknown; status: string } | null = null;
-      let steamStatus = 'no_data';
-      if (item) {
-        const [q, sa] = await Promise.all([quotesChunked(d, [item.id]), steamAvgFor(d, [item.id])]);
-        const ev = steamEvidence(q.get(item.id) ?? [], sa.get(item.id), usd, now);
-        // Строка Steam Market содержит только данные Steam, а не расчёт по внешним площадкам.
-        const mv = marketValue(ev);
-        steamStatus = ev.status;
-        if (mv) steam = { kop: mv.kop, live: mv.basis === 'listing' || mv.basis === 'median24h', basis: mv.basis, status: ev.status, prices: { listing: ev.listing, buyOrder: ev.buyOrder, median24h: ev.median24h, avg: ev.avg } };
-      }
+      const q = withOpenSteam(direct, item?.id ?? 0, fallback.steam, usd);
+      const ev = steamEvidence(q, null, usd, now);
+      const mv = marketValue(ev);
+      const steamStatus = ev.status;
+      const usedOpen = mv?.basis === 'listing' && q.find(x => x.source === 'steam' && x.price_type === 'lowest_listing')?.quality === 'openskin';
+      const steam = mv ? { kop: mv.kop, live: mv.basis === 'listing' || mv.basis === 'median24h', basis: mv.basis, status: ev.status,
+        provider: usedOpen ? 'OpenSkin' : null, prices: { listing: ev.listing, buyOrder: ev.buyOrder, median24h: ev.median24h, avg: ev.avg } } : null;
       return json({ ok: true, at, requested, sites: list, steamStatus, pattern: parseMarketHashName(name).uniquePriced, steam: steam ? { ...steam, url: `https://steamcommunity.com/market/listings/730/${encodeURIComponent(name)}` } : null });
     }
     // #2: картинка «Мой инвентарь стоит X» — рисует приложение, сервер только хранит (одна на человека, 30 дней).

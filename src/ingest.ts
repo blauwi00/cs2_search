@@ -8,7 +8,8 @@
 import type { Env } from './env.ts';
 import * as db from './storage/db.ts';
 import { budgetedDb, newBudget, sampleWrites, WRITE_SAMPLE } from './storage/budget.ts';
-import { parsePriceOverview } from './api/steam.ts';
+import { parseOpenPrices, parsePriceOverview } from './api/steam.ts';
+import { OPEN_CACHE_PREFIX } from './core/open-prices.ts';
 import { itemToQuote, parseSalesHistory } from './api/skinport.ts';
 import { toKop } from './currency/nbu.ts';
 import { safeEqual } from './telegram/webhook.ts';
@@ -101,6 +102,15 @@ export async function handleIngest(req: Request, env: Env, now: number, rawDb?: 
     // needCatalog: каталог названий старше суток или пуст — сборщик пришлёт его заново.
     // fx: курсы НБУ (грн за 1 USD/EUR) — сборщику, чтобы сравнивать площадки при отборе кандидатов.
     return json({
+      openPriceNames: await (async () => {
+        if (agentOnly || now - (Number(await getMeta(d, 'open_prices_poll_at')) || 0) < 1650) return [];
+        const r = await d.prepare(`SELECT i.market_hash_name AS name FROM items i WHERE
+          EXISTS (SELECT 1 FROM watchlist w WHERE w.item_id = i.id AND w.active = 1)
+          OR EXISTS (SELECT 1 FROM steam_inventory v WHERE v.item_id = i.id)
+          OR EXISTS (SELECT 1 FROM trades t WHERE t.item_id = i.id AND t.status = 'open')
+          ORDER BY COALESCE((SELECT json_extract(value, '$.steam.at') FROM meta p WHERE p.key = ? || i.market_hash_name), 0), i.id LIMIT 260`).bind(OPEN_CACHE_PREFIX).all<{ name: string }>();
+        return [...new Set(['Revolution Case', 'Dreams & Nightmares Case', ...await requestedSiteNames(d), ...r.results.map(x => x.name)])].slice(0, 300);
+      })(),
       ok: true, items: items.map((i) => i.market_hash_name), needCatalog: !cat.updatedAt || now - cat.updatedAt > 86400 || !(await getMeta(d, 'catalog_tokens')), // нет индекса слов для русского поиска — пришлём каталог заново
       fx: Object.fromEntries([...fx.values()].map((r) => [r.base, r.rateMicro / 1e6])),
       missingImages: noImg.results.map((r) => r.n),
@@ -229,6 +239,27 @@ export async function handleIngest(req: Request, env: Env, now: number, rawDb?: 
       result.sellAlerts = (await jobSellAlerts({ db: d, now })).sent;
       // Закончилась защита обмена Steam у записанных покупок — «🔓 Можно продавать» (сборщик приходит примерно раз в час).
       try { await jobTradeUnlock({ db: d, now }); } catch (e) { await db.log(d, 'warn', 'trade_unlock', 'failed', e instanceof Error ? e.message : String(e), now).catch(() => undefined); }
+    } else if (body.kind === 'open_prices') {
+      const byName = new Map<string, ReturnType<typeof parseOpenPrices>>();
+      for (const row of (Array.isArray(body.items) ? body.items : []).slice(0, 300) as { name?: unknown; prices?: unknown }[]) {
+        if (typeof row?.name !== 'string' || row.name.length < 1 || row.name.length > 200) continue;
+        byName.set(row.name, parseOpenPrices(row.prices, now));
+      }
+      const stmts = [];
+      for (const [name, prices] of byName) {
+        if (!Object.keys(prices).length) continue;
+        // Atomic per-market freshness: even delayed batches never replace a newer valid value.
+        const newer = "CAST(json_extract(j.value, '$.at') AS INTEGER) > COALESCE(CAST(json_extract(meta.value, '$.' || j.key || '.at') AS INTEGER), 0)";
+        stmts.push(d.prepare(`INSERT INTO meta (key,value) VALUES (?, ?)
+          ON CONFLICT(key) DO UPDATE SET value=json_patch(meta.value,
+            (SELECT json_group_object(j.key, json(j.value)) FROM json_each(excluded.value) j WHERE ${newer}))
+          WHERE EXISTS (SELECT 1 FROM json_each(excluded.value) j WHERE ${newer})`).bind(OPEN_CACHE_PREFIX + name, JSON.stringify(prices)));
+      }
+      for (let i = 0; i < stmts.length; i += 75) {
+        const batch = await d.batch(stmts.slice(i, i + 75));
+        result.stored += batch.reduce((sum, r) => sum + (r.meta.changes ?? 0), 0);
+      }
+      if (stmts.length) await setMetaStmt(d, 'open_prices_poll_at', String(now)).run();
     } else if (body.kind === 'skinport_items') {
       if (body.error) {
         await db.sourceFail(d, 'skinport', 'degraded', `сборщик: ${String(body.error).slice(0, 200)}`, now, 1);

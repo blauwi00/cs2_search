@@ -161,3 +161,42 @@ test('домашний агент: свой ключ из приложения �
   assert.equal((await handleIngest(post({ kind: 'agent_ping', fetchedAt: NOW, requests: 1, limited: false }, key), e, NOW)).status, 403, 'новый ключ отключает старый');
   assert.equal((await handleIngest(post({ kind: 'agent_ping', fetchedAt: NOW, requests: 1, limited: false }, key2), e, NOW)).status, 200);
 });
+
+test('OpenSkin ingestion uses marketplace timestamps and never replaces newer prices', async () => {
+  const d = migratedDb();
+  const e = env(d);
+  const name = 'Revolution Case';
+  const ask = (price: number, age: number) => ({ ask: price, currency: 'USD', updated_at: new Date((NOW - age) * 1000).toISOString() });
+  const ingest = (prices: object) => handleIngest(post({ kind: 'open_prices', fetchedAt: NOW, items: [{ name, prices }] }), e, NOW);
+  const first = await ingest({ steam: ask(.13, 14400), skinport: ask(.11, 300) });
+  assert.equal(first.status, 200);
+  assert.equal((await first.json() as any).stored, 1);
+  assert.equal((await (await ingest({ steam: ask(.27, 15000), skinport: ask(.14, 4400) })).json() as any).stored, 0);
+  assert.equal((await (await ingest({ steam: ask(.19, 15100), csfloat: ask(.09, 1200) })).json() as any).stored, 1);
+  const stored = JSON.parse(String(d.db.prepare("SELECT value FROM meta WHERE key = ?").get('open_quote:' + name)?.value));
+  assert.deepEqual(stored, { steam: { cents: 13, at: NOW - 14400, listings: null },
+    skinport: { cents: 11, at: NOW - 300, listings: null }, csfloat: { cents: 9, at: NOW - 1200 } });
+  assert.equal(d.db.prepare("SELECT COUNT(*) AS n FROM market_quotes").get()?.n, 0, 'does not activate existing alert paths');
+});
+
+test('Mini App displays OpenSkin Steam and cash listings with separate timestamps; direct Steam wins when newer', async () => {
+  const { handleAppApi } = await import('../src/webapp/api.ts');
+  const { signInitData } = await import('../src/webapp/auth.ts');
+  const d = migratedDb(); const e = env(d);
+  const name = 'Revolution Case';
+  await seed(d, name);
+  await db.storeFx(d as unknown as D1Database, [{ base: 'USD', rateMicro: 40000000, rateDate: '2026-11-04', source: 'nbu' }], NOW);
+  const inst = await signInitData({ auth_date: String(NOW), query_id: 'P', user: JSON.stringify({ id: ADMIN }) }, 'TEST_TOKEN');
+  const prices = () => handleAppApi(new Request('https://w/app/api/prices?name=' + encodeURIComponent(name), { headers: { 'X-Init-Data': inst } }), e, NOW).then(r => r.json()) as Promise<any>;
+  const at = NOW - 14400, cashAt = NOW - 300;
+  await handleIngest(post({ kind: 'open_prices', items: [{ name, prices: {
+    steam: { ask: .13, currency: 'USD', updated_at: new Date(at * 1000).toISOString() },
+    skinport: { ask: .11, currency: 'USD', updated_at: new Date(cashAt * 1000).toISOString() },
+  } }] }), e, NOW);
+  const p = await prices();
+  assert.equal(p.steam?.kop, 520); assert.equal(p.steam?.prices.listing.at, at); assert.equal(p.steam?.provider, 'OpenSkin');
+  assert.equal(p.sites.find((x: any) => x.key === 'skinport')?.kop, 440); assert.equal(p.sites.find((x: any) => x.key === 'skinport')?.at, cashAt);
+  await handleIngest(post({ kind: 'steam', items: [{ name, ok: true, body: { success: true, lowest_price: '5,10₴' } }] }), e, NOW);
+  const q = await prices();
+  assert.equal(q.steam?.kop, 510); assert.equal(q.steam?.provider, null);
+});

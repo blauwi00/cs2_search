@@ -33,7 +33,9 @@ test('цель продажи: ставится только на свой пр�
   const row = d.db.prepare("SELECT text, keyboard FROM outbox WHERE kind = 'sell_target'").get() as { text: string; keyboard: string };
   assert.match(row.text, /Revolution Case/); assert.match(row.text, /⟦4600⟧/); assert.match(row.text, /цель ⟦4400⟧/);
   assert.equal((await jobSellAlerts({ db: D, now: NOW + 3600 })).sent, 0, 'второй раз — нет');
-  assert.equal((await call('steam')).items[0].targetKop, null, 'выполненная цель снята');
+  assert.equal((await call('steam')).items[0].targetKop, 4400, 'цель можно отменить, пока уведомление ещё в очереди');
+  d.db.exec("UPDATE outbox SET state='sent' WHERE kind='sell_target'");
+  assert.equal((await call('steam')).items[0].targetKop, null, 'после доставки выполненная цель снята');
   assert.equal((await call('sellalert', { itemId: 1, kop: null })).ok, true);
   // Живая цена устарела (старше нескольких часов) — не повод для уведомления.
   assert.equal((await call('sellalert', { itemId: 1, kop: 4400 })).targetKop, 4400);

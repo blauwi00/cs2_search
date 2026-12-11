@@ -503,6 +503,7 @@ function curSelect(id, key, initial) {
 function parseAmt(v) {
   v = String(v == null ? '' : v).trim().replace(/[\u00a0\u202f\u2009]/g, ' ');
   if (!v) return null;
+  if (/^\d+[.,]$/.test(v)) v = v.slice(0, -1); // ввод с ещё не набранными копейками
   if (!/^[\d., ]+$/.test(v)) return NaN;
   var i = Math.max(v.lastIndexOf(','), v.lastIndexOf('.')), tail = i >= 0 ? v.slice(i + 1) : '';
   var dec = i >= 0 && /^\d{1,2}$/.test(tail);

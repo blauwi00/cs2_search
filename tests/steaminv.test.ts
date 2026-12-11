@@ -153,8 +153,8 @@ test('пропало из инвентаря: бот видит, что ушло
   assert.equal(st.goneCount, 3);
   assert.ok(st.fx && st.fx.UAH === 1, 'курсы для ввода в другой валюте');
   const res = await call('inventory/gone/save', 'POST', { rows: [
-    { id: by['Kilowatt Case'].id, action: 'sold', platform: 'csgomarket', receivedKop: 3000, qty: 2, buyKop: 0 },
-    { id: by['AK-47 | Slate (Field-Tested)'].id, action: 'sold', platform: 'csgomarket', receivedKop: 12000 },
+    { id: by['Kilowatt Case'].id, action: 'sold', confirmed: true, platform: 'csgomarket', receivedKop: 3000, qty: 2, buyKop: 0 },
+    { id: by['AK-47 | Slate (Field-Tested)'].id, action: 'sold', confirmed: true, platform: 'csgomarket', receivedKop: 12000 },
     { id: by['AWP | Atheris (Field-Tested)'].id, action: 'skip' },
   ] });
   assert.equal(res.sold, 2);
@@ -164,7 +164,7 @@ test('пропало из инвентаря: бот видит, что ушло
   assert.equal((await call('inventory/gone')).items.length, 0);
   assert.equal((await call('inventory')).realizedCashKop, 400 + 8000);
   // Повторно записать то же нельзя
-  assert.equal((await call('inventory/gone/save', 'POST', { rows: [{ id: by['Kilowatt Case'].id, action: 'sold', platform: 'csgomarket', receivedKop: 3000, buyKop: 0 }] })).sold, 0);
+  assert.equal((await call('inventory/gone/save', 'POST', { rows: [{ id: by['Kilowatt Case'].id, action: 'sold', confirmed: true, platform: 'csgomarket', receivedKop: 3000, buyKop: 0 }] })).sold, 0);
 });
 
 test('пропало: без цены покупки и без записи — не записывает, просит указать', async () => {
@@ -177,10 +177,10 @@ test('пропало: без цены покупки и без записи — 
   const init = await signInitData({ auth_date: String(NOW), query_id: 'Q', user: JSON.stringify({ id: U }) }, 'TEST_TOKEN');
   const call = async (path: string, method = 'GET', body?: unknown) => (await handleAppApi(new Request('https://w.dev/app/api/' + path, { method, headers: { 'X-Init-Data': init }, body: body ? JSON.stringify(body) : undefined }), env, NOW)).json() as Promise<Record<string, any>>;
   const g = (await call('inventory/gone')).items[0];
-  const r = await call('inventory/gone/save', 'POST', { rows: [{ id: g.id, action: 'sold', platform: 'steam', receivedKop: 1000 }] });
+  const r = await call('inventory/gone/save', 'POST', { rows: [{ id: g.id, action: 'sold', confirmed: true, platform: 'steam', receivedKop: 1000 }] });
   assert.equal(r.sold, 0);
   assert.match(r.errors[0], /за сколько покупал/);
-  const r2 = await call('inventory/gone/save', 'POST', { rows: [{ id: g.id, action: 'sold', platform: 'steam', receivedKop: 1000, buyKop: 500 }] });
+  const r2 = await call('inventory/gone/save', 'POST', { rows: [{ id: g.id, action: 'sold', confirmed: true, platform: 'steam', receivedKop: 1000, buyKop: 500 }] });
   assert.equal(r2.sold, 1);
   const sale = d.db.prepare('SELECT sell_price_kop, received_kop, wallet FROM trade_sales').get() as { sell_price_kop: number; received_kop: number; wallet: string };
   assert.equal(sale.received_kop, 1000);
@@ -244,7 +244,7 @@ test('пропало: много строк за раз — не обрывае�
   const names: [string, number][] = Array.from({ length: 14 }, (_, i) => [`Case ${i}`, 1]);
   const { d, D, call } = await goneSetup(names);
   await storeInventory(D, U, { status: 'ok', steamId: SID, items: [], partial: false }, NOW);
-  const rows = () => call('inventory/gone').then((g) => g.items.map((x: any) => ({ id: x.id, action: 'sold', platform: 'csgomarket', receivedKop: 1000, buyKop: 500 })));
+  const rows = () => call('inventory/gone').then((g) => g.items.map((x: any) => ({ id: x.id, action: 'sold', confirmed: true, platform: 'csgomarket', receivedKop: 1000, buyKop: 500 })));
   const r1 = await call('inventory/gone/save', 'POST', { rows: await rows() });
   assert.equal(r1.ok, true, 'без ошибки сервера');
   assert.ok(r1.left > 0 && r1.sold === 14 - r1.left, `записано ${r1.sold}, осталось ${r1.left}`);
@@ -261,13 +261,13 @@ test('пропало: без цены покупки записана тольк
   await storeInventory(D, U, { status: 'ok', steamId: SID, items: [], partial: false }, NOW);
   const g = (await call('inventory/gone')).items[0];
   assert.equal(g.qty, 2);
-  const r = await call('inventory/gone/save', 'POST', { rows: [{ id: g.id, action: 'sold', platform: 'csgomarket', receivedKop: 12000, qty: 2 }] });
+  const r = await call('inventory/gone/save', 'POST', { rows: [{ id: g.id, action: 'sold', confirmed: true, platform: 'csgomarket', receivedKop: 12000, qty: 2 }] });
   assert.match(r.errors[0], /за сколько покупал/);
   assert.equal(salesN(d), 1, 'одна штука — из записанной покупки');
   const left = (await call('inventory/gone')).items;
   assert.equal(left.length, 1);
   assert.equal(left[0].qty, 1, 'в «Пропало» осталась незаписанная штука');
-  await call('inventory/gone/save', 'POST', { rows: [{ id: left[0].id, action: 'sold', platform: 'csgomarket', receivedKop: 12000, qty: 1, buyKop: 0 }] });
+  await call('inventory/gone/save', 'POST', { rows: [{ id: left[0].id, action: 'sold', confirmed: true, platform: 'csgomarket', receivedKop: 12000, qty: 1, buyKop: 0 }] });
   assert.equal(salesN(d), 2);
 });
 
@@ -276,7 +276,7 @@ test('пропало: продажи, записанные через «Проп
   await storeInventory(D, U, { status: 'ok', steamId: SID, items: [{ name: 'Kilowatt Case', qty: 3, marketable: 1, tradable: 1, img: null }], partial: false }, NOW);
   const g = (await call('inventory/gone')).items[0];
   assert.equal(g.qty, 2);
-  await call('inventory/gone/save', 'POST', { rows: [{ id: g.id, action: 'sold', platform: 'csgomarket', receivedKop: 3000, buyKop: 0 }] }, NOW + 60);
+  await call('inventory/gone/save', 'POST', { rows: [{ id: g.id, action: 'sold', confirmed: true, platform: 'csgomarket', receivedKop: 3000, buyKop: 0 }] }, NOW + 60);
   assert.equal(salesN(d), 2);
   // Следующее обновление: ушла ещё 1 штука.
   await storeInventory(D, U, { status: 'ok', steamId: SID, items: [{ name: 'Kilowatt Case', qty: 2, marketable: 1, tradable: 1, img: null }], partial: false }, NOW + 600);
@@ -338,7 +338,7 @@ test('пропало → «Выставил» в Steam: цена объявле�
   const init = await signInitData({ auth_date: String(NOW), query_id: 'Q', user: JSON.stringify({ id: U }) }, 'TEST_TOKEN');
   const call = async (path: string, method = 'GET', body?: unknown) => (await handleAppApi(new Request('https://w.dev/app/api/' + path, { method, headers: { 'X-Init-Data': init }, body: body ? JSON.stringify(body) : undefined }), env, NOW)).json() as any;
   const g = (await call('inventory/gone')).items[0];
-  const r = await call('inventory/gone/save', 'POST', { rows: [{ id: g.id, action: 'sold', platform: 'steam', listKop: 1150, qty: 2, buyKop: 0, pending: true }] });
+  const r = await call('inventory/gone/save', 'POST', { rows: [{ id: g.id, action: 'sold', confirmed: true, platform: 'steam', listKop: 1150, qty: 2, buyKop: 0, pending: true }] });
   assert.equal(r.sold, 1, r.errors?.join(';'));
   const pend = d.db.prepare('SELECT sell_price_kop, received_kop, quantity FROM pending_sales').all() as { sell_price_kop: number; received_kop: number; quantity: number }[];
   assert.equal(pend.length, 1, 'записано как «выставлено», а не как продажа');

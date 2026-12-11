@@ -382,7 +382,7 @@ export async function handleAppApi(req: Request, env: Env, now: number, rawDb?: 
  * Записать продажу (или «выставлено») одного предмета: сначала из записанных покупок по порядку,
  * остальное — новой записью с ценой покупки (0 — выпал). Суммы — за 1 шт., в копейках бота.
  */
-async function recordSaleRow(d: D1Database, tid: number, r: { itemId: number; name: string; maxQty: number; qty: unknown; receivedKop: unknown; platform: unknown; buyKop: unknown; pending: boolean; note: string; listKop?: unknown },
+async function recordSaleRow(d: D1Database, tid: number, r: { itemId: number; name: string; maxQty: number; qty: unknown; receivedKop: unknown; platform: unknown; buyKop: unknown; pending: boolean; note: string; listKop?: unknown; steamGrossKop?: unknown; buyDate?: string; buyPlatform?: string },
   wallet: { per: number }, date: string, now: number): Promise<{ resultKop: number; recorded: boolean; recordedQty: number; error?: string }> {
   const qty = Math.trunc(Number(r.qty));
   const platform = String(r.platform ?? '');
@@ -390,11 +390,14 @@ async function recordSaleRow(d: D1Database, tid: number, r: { itemId: number; na
   // на других сайтах комиссия продажи у нас не везде подтверждена, поэтому ожидаем цену объявления как есть (это «ожидаемо», не прибыль).
   const list = Number(r.listKop);
   const listed = r.pending && Number.isSafeInteger(list) && list > 0;
-  const got = listed ? (platform === 'steam' ? (steamNetKop(list, wallet) ?? 0) : list) : Number(r.receivedKop); // получено за 1 шт.
+  const gross = Number(r.steamGrossKop);
+  const fromGross = platform === 'steam' && r.steamGrossKop !== undefined;
+  if (fromGross && (!Number.isSafeInteger(gross) || gross <= 0)) return { resultKop: 0, recorded: false, recordedQty: 0, error: `${r.name}: неверная цена Steam` };
+  const got = fromGross ? (steamNetKop(gross, wallet) ?? 0) : listed ? (platform === 'steam' ? (steamNetKop(list, wallet) ?? 0) : list) : Number(r.receivedKop); // получено за 1 шт.
   if (!(PLATFORMS as readonly string[]).includes(platform) || BUY_ONLY.includes(platform)) return { resultKop: 0, recorded: false, recordedQty: 0, error: `${r.name}: выбери, где продал` };
   if (!Number.isInteger(qty) || qty < 1 || qty > r.maxQty) return { resultKop: 0, recorded: false, recordedQty: 0, error: `${r.name}: количество от 1 до ${r.maxQty}` };
-  if (!Number.isSafeInteger(got) || got <= 0) return { resultKop: 0, recorded: false, recordedQty: 0, error: listed ? `${r.name}: цена слишком мала для Steam` : `${r.name}: впиши, сколько получил` };
-  const sellPrice = listed ? list : platform === 'steam' ? steamListForNetKop(got, wallet) : got;
+  if (!Number.isSafeInteger(got) || got <= 0) return { resultKop: 0, recorded: false, recordedQty: 0, error: (listed || fromGross) && platform === 'steam' ? `${r.name}: цена слишком мала для Steam` : `${r.name}: впиши, сколько получил` };
+  const sellPrice = fromGross ? gross : listed ? list : platform === 'steam' ? steamListForNetKop(got, wallet) : got;
   let left = qty, resultKop = 0;
   const sale = (tradeId: number, q: number) => (r.pending
     ? T.addPending(d, tid, { tradeId, quantity: q, sellPriceKop: sellPrice, receivedKop: got * q, platform, now })
@@ -413,7 +416,7 @@ async function recordSaleRow(d: D1Database, tid: number, r: { itemId: number; na
       if (r.buyKop === null || r.buyKop === undefined || r.buyKop === '' || !Number.isSafeInteger(buy) || buy < 0) {
         return { resultKop, recorded: left < qty, recordedQty: qty - left, error: `${r.name}: впиши, за сколько покупал (0 — если выпал)` };
       }
-      const id = await T.addTrade(d, { tid, itemId: r.itemId, signalId: null, quantity: left, buyPriceKop: buy, buyFeeKop: 0, platform: buy === 0 ? 'gift' : 'other', buyDate: date, note: r.note, now });
+      const id = await T.addTrade(d, { tid, itemId: r.itemId, signalId: null, quantity: left, buyPriceKop: buy, buyFeeKop: 0, platform: buy === 0 ? 'gift' : r.buyPlatform ?? 'other', buyDate: r.buyDate ?? date, note: r.note, now });
       resultKop += got * left - (await sale(id, left)).costKop;
     }
   } catch (e) {
@@ -859,7 +862,7 @@ async function appApi(req: Request, env: Env, now: number, tid: number, rawDb?: 
     if (path === 'inventory' && method === 'GET') {
       // Что «выставлено» (ещё не продано) — уже не в покупках, а во вкладке «Продажи».
       const pend = await T.pendingByTrade(d, tid);
-      const lots = (await T.openTrades(d, tid)).map((l) => ({ ...l, sold_quantity: l.sold_quantity + (pend.get(l.id) ?? 0) })).filter((l) => l.quantity > l.sold_quantity);
+      const lots = (await T.openTrades(d, tid)).map((l) => ({ ...l, actualSold: l.sold_quantity, pendingQty: pend.get(l.id) ?? 0, sold_quantity: l.sold_quantity + (pend.get(l.id) ?? 0) })).filter((l) => l.quantity > l.sold_quantity);
       const lotIds = [...new Set(lots.map((l) => l.item_id))].slice(0, 360);
       const [quotes, adv, imgs, avgs, fxm, wallet] = await Promise.all([
         quotesChunked(d, lotIds, now),
@@ -875,6 +878,7 @@ async function appApi(req: Request, env: Env, now: number, tid: number, rawDb?: 
       const [allT, allS] = await Promise.all([T.allTrades(d, tid), T.salesFor(d, tid)]);
       const rs = realizedStats(allT, T.salesWithCost(allT, allS));
       const lotsOut = lots.map((l) => {
+        const { actualSold, pendingQty } = l;
           const q = quotes.get(l.item_id) ?? [];
           // Только свежие котировки (аудит): старые цены больше не выдаются за текущие.
           const ev = lotEv.get(l.item_id)!;
@@ -888,7 +892,7 @@ async function appApi(req: Request, env: Env, now: number, tid: number, rawDb?: 
             id: l.id, itemId: l.item_id, name: l.market_hash_name, img: imgs.get(l.market_hash_name) ?? null, qty: l.quantity, openQty: v.openQty, buyKop: l.buy_price_kop, feeKop: l.buy_fee_kop,
             platform: l.buy_platform, platformRu: PLATFORM_RU[l.buy_platform] ?? l.buy_platform, date: l.buy_date, targetKop: l.target_sell_kop,
             costKop: v.openCostKop, steamUnitKop: val.steamProceedsPerUnit, basis: val.steamBasis, marketUnitKop: mv?.kop ?? null, steamProvider, cashQuoteKop, status: ev.status, externalUnitKop: val.externalPricePerUnit, valueKop: v.steamValueKop,
-            unrealizedKop: v.unrealizedSteamKop, roiBp: v.unrealizedRoiBp, sold: l.sold_quantity, advice: adv.get(l.item_id) ?? null,
+            unrealizedKop: v.unrealizedSteamKop, roiBp: v.unrealizedRoiBp, sold: actualSold, pendingQty, advice: adv.get(l.item_id) ?? null,
             unlockAt: (() => { const u = unlockAt(l.buy_date, l.created_at); return u > now ? u : null; })(),
           };
         });
@@ -1089,16 +1093,21 @@ async function appApi(req: Request, env: Env, now: number, tid: number, rawDb?: 
         done++;
         const name = typeof r.name === 'string' ? r.name.trim().slice(0, 200) : '';
         if (name.length < 3) { errors.push('Не выбран предмет'); continue; }
+        const saleDate = r.date === undefined ? date : typeof r.date === 'string' ? parseDateInput(r.date, date) : null;
+        const buyDate = r.buyDate === undefined ? saleDate : typeof r.buyDate === 'string' ? parseDateInput(r.buyDate, date) : null;
+        const buyPlatform = typeof r.buyPlatform === 'string' && (PLATFORMS as readonly string[]).includes(r.buyPlatform) ? r.buyPlatform : undefined;
+        if (!saleDate || !buyDate || buyDate > saleDate) { errors.push(`${name}: проверь даты покупки и продажи`); continue; }
         const item = await db.upsertItem(d, name, now);
-        const res = await recordSaleRow(d, tid, { itemId: item.id, name, maxQty: 1000, qty: r.qty ?? 1, receivedKop: r.receivedKop, platform: r.platform, buyKop: r.buyKop, pending: r.pending === true, note: 'со скриншота сайта' }, wallet, date, now);
+        const res = await recordSaleRow(d, tid, { itemId: item.id, name, maxQty: 1000, qty: r.qty ?? 1, receivedKop: r.receivedKop, steamGrossKop: r.steamGrossKop, platform: r.platform, buyKop: r.buyKop,
+          buyDate, buyPlatform, pending: r.pending === true, note: r.date === undefined ? 'со скриншота сайта' : 'из журнала продаж' }, wallet, saleDate, now);
         if (res.error) errors.push(res.error);
         if (res.recorded) { sold++; resultKop += res.resultKop; }
       }
       return json({ ok: true, sold, resultKop, errors, done });
     }
     if (seg[0] === 'sales' && seg[1] === 'pending' && seg[3] === 'confirm' && method === 'POST') {
-      const rcv = body.receivedKop == null || body.receivedKop === '' ? null : Number(body.receivedKop);
-      if (rcv !== null && (!Number.isSafeInteger(rcv) || rcv < 0)) return bad('Неверная сумма');
+      const rcv = body.receivedKop;
+      if (typeof rcv !== 'number' || !Number.isSafeInteger(rcv) || rcv < 0) return bad('Укажи фактически полученную сумму. Если кнопка не работает, переоткрой приложение.');
       try {
         const r = await T.confirmPending(d, tid, Number(seg[2]), rcv, warsawDate(now), now);
         return json({ ok: true, resultKop: r.receivedKop - r.costKop });

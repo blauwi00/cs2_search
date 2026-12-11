@@ -195,3 +195,33 @@ test('Steam card, watchlist and comparison never pass stale or another market’
   assert.equal((freshCompare.steam as { basis: string; kop: number }).basis, 'listing');
   assert.equal((freshCompare.steam as { kop: number }).kop, 700);
 });
+
+test('Mini App: named Steam sale keeps selected date and applies minimum Steam fees', async () => {
+  const d = migratedDb();
+  const env = testEnv(d);
+  const sale = await call(env, 'sales/batch', { method: 'POST', body: { rows: [{
+    name: 'Kilowatt Case', qty: 1, steamGrossKop: 3, platform: 'steam', buyKop: 0,
+    buyDate: '2026-10-25', date: '2026-11-02',
+  }] } });
+  assert.equal(sale.body.sold, 1, JSON.stringify(sale.body));
+  const trades = await call(env, 'trades');
+  const records = trades.body.sales as { date: string; receivedKop: number }[];
+  assert.equal(records[0].date, '2026-11-02');
+  assert.equal(records[0].receivedKop, 1);
+});
+
+test('Mini App: pending stock is not sold; confirming it requires an explicit amount', async () => {
+  const d = migratedDb();
+  const env = testEnv(d);
+  const buy = await call(env, 'inventory', {method: 'POST', body: {name: 'Revolution Case', qty: 3, priceKop: 800, platform: 'steam'}});
+  const list = await call(env, `inventory/${buy.body.id}/sell`, {method: 'POST', body: {qty: 1, priceKop: 1000, platform: 'steam', pending: true}});
+  assert.equal(list.status, 200);
+  const inv = await call(env, 'inventory');
+  const lots = inv.body.lots as {sold: number; pendingQty: number; openQty: number}[];
+  assert.deepEqual([lots[0].sold, lots[0].pendingQty, lots[0].openQty], [0, 1, 2]);
+  const trades = await call(env, 'trades');
+  const p = (trades.body.pending as {id: number}[])[0];
+  const pending = 'sales/pending/' + p.id + '/confirm';
+  assert.equal((await call(env, pending, {method: 'POST', body: {receivedKop: null}})).status, 400);
+  assert.equal((await call(env, pending, {method: 'POST', body: {receivedKop: 900}})).status, 200);
+});
